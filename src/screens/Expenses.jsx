@@ -6,7 +6,7 @@ import { MONEY_KINDS, MoneyForm, moneyKindOf } from "../components/MoneyForm.jsx
 import { Sheet } from "../components/Sheet.jsx";
 import { deleteRecord, updateRecord } from "../firebase";
 import { logActivity } from "../lib/activity";
-import { EXPENSE_FUND, expenseFundBalance, isFundTopUp, isPaidFromFund, isSharedExpense, taka } from "../lib/calculations";
+import { EXPENSE_FUND, expenseFundBalance, isFundTopUp, isPaidFromFund, isSharedExpense, sharedCostNets, taka } from "../lib/calculations";
 import { addDays, formatDisplayDate, formatTk, today } from "../lib/format";
 
 function dayLabel(date) {
@@ -40,21 +40,16 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
   const approved = items.filter((item) => item.status === "approved" && isSharedExpense(item));
   const pending = items.filter((item) => item.status === "pending");
   const total = taka(approved.reduce((sum, item) => sum + Number(item.amount || 0), 0));
-  const charged = taka(approved.filter((item) => !isPaidFromFund(item)).reduce((sum, item) => sum + Number(item.amount || 0), 0));
+  const charged = taka(approved.filter((item) => !isPaidFromFund(item) && item.payerId && item.payerId !== "mess_cash").reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const each = headCount ? taka(charged / headCount) : 0;
   const fundBalance = expenseFundBalance(expenses);
   const fundAdded = taka(expenses.filter((item) => item.status === "approved" && isFundTopUp(item)).reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const shareOf = (item) => (isPaidFromFund(item) || !headCount ? 0 : Number(item.amount || 0) / headCount);
-  const myPaid = taka(approved.filter((item) => item.payerId === member.id).reduce((sum, item) => sum + Number(item.amount || 0), 0));
-  const myNet = taka(myPaid - each);
-
-  const payers = Object.entries(
-    approved.reduce((acc, item) => {
-      const key = item.payerId || "mess_cash";
-      acc[key] = taka((acc[key] || 0) + Number(item.amount || 0));
-      return acc;
-    }, {}),
-  ).sort((left, right) => right[1] - left[1]);
+  // What each person paid from their own pocket for shared costs, their share, and the difference.
+  const memberKey = activeMembers.map((person) => person.id).join(",");
+  const nets = useMemo(() => sharedCostNets(expenses, memberKey ? memberKey.split(",") : []), [expenses, memberKey]);
+  const summaryRows = activeMembers.map((person) => ({ id: person.id, name: person.name, ...(nets[person.id] || { paid: 0, share: 0, net: 0 }) }));
+  const myNet = nets[member.id]?.net || 0;
 
   const search = query.trim().toLowerCase();
   const listed = items.filter((item) => item.status === "approved" || !isAdmin).filter((item) => !search || `${item.title} ${nameOf(item.payerId)}`.toLowerCase().includes(search));
@@ -65,6 +60,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
     return acc;
   }, []);
 
+  // Same rule for editing and deleting: admins always, members only their own pending entries.
   function canEdit(item) {
     if (isAdmin) return true;
     return item.createdBy === member.id && item.status === "pending";
@@ -107,9 +103,11 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
         ) : null}
         {!withApprove && canEdit(item) ? (
           <span className="expense-row__actions">
-            <button aria-label={`Edit ${item.title || "expense"}`} className="expense-row__icon-btn" type="button" onClick={() => setSheet({ mode: "edit", kind: moneyKindOf(item), item })}>
-              <Pencil size={16} />
-            </button>
+            {canEdit(item) ? (
+              <button aria-label={`Edit ${item.title || "expense"}`} className="expense-row__icon-btn" type="button" onClick={() => setSheet({ mode: "edit", kind: moneyKindOf(item), item })}>
+                <Pencil size={16} />
+              </button>
+            ) : null}
             <button aria-label={`Delete ${item.title || "expense"}`} className="expense-row__icon-btn is-danger" type="button" onClick={() => setDeleteTarget(item)}>
               <Trash2 size={16} />
             </button>
@@ -149,16 +147,6 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
             </strong>
           </div>
         </div>
-        {payers.length ? (
-          <div className="expenses-hero__payers">
-            <span>Paid by</span>
-            {payers.map(([id, amount]) => (
-              <b key={id}>
-                {nameOf(id)} {formatTk(amount)}
-              </b>
-            ))}
-          </div>
-        ) : null}
         <div className="money-hero__actions">
           <button className="primary" type="button" onClick={() => setSheet({ mode: "add", kind: "shared" })}>
             <Plus size={18} /> Add expense
@@ -177,6 +165,66 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
           {pending.map((item) => renderRow(item, { withApprove: true }))}
         </section>
       ) : null}
+
+      <section className="panel member-summary">
+        <div className="section-heading member-summary__heading">
+          <div>
+            <span className="eyebrow">Everyone’s share</span>
+            <h2>Expense summary</h2>
+            <p>What each person paid for shared costs, their share, and the balance.</p>
+          </div>
+          <div className="summary-note">
+            <span>{headCount} people</span>
+            <span>{formatTk(charged)} split</span>
+          </div>
+        </div>
+
+        <ul className="balance-list" aria-label="Expense balance for each person">
+          {summaryRows.map((row) => (
+            <li className="balance-row" key={row.id}>
+              <span className="balance-row__avatar" aria-hidden="true">{row.name?.[0]?.toUpperCase() || "?"}</span>
+              <div className="balance-row__who">
+                <strong>{row.name}</strong>
+                <span>
+                  paid {formatTk(row.paid)} · share {formatTk(row.share)}
+                </span>
+              </div>
+              <div className={row.net >= 0 ? "balance-row__amount is-credit" : "balance-row__amount is-due"}>
+                <strong>{formatTk(Math.abs(row.net))}</strong>
+                <span>{row.net > 0 ? "gets back" : row.net < 0 ? "to pay" : "settled"}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="table-wrap">
+          <table className="summary-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Paid</th>
+                <th>Share</th>
+                <th>Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summaryRows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <div className="member-cell">
+                      <strong>{row.name}</strong>
+                      <span>{row.net > 0 ? "Gets back" : row.net < 0 ? "Needs to pay" : "Settled"}</span>
+                    </div>
+                  </td>
+                  <td>{formatTk(row.paid)}</td>
+                  <td>{formatTk(row.share)}</td>
+                  <td className={row.net >= 0 ? "positive" : "negative"}>{formatTk(row.net)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="panel expenses-list">
         {items.length > 5 ? (

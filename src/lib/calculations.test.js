@@ -337,3 +337,24 @@ describe("expense fund from basa vara", () => {
     expect(direct.sami.balance).toBe(-50);
   });
 });
+
+import { sharedCostNets } from "./calculations";
+
+describe("expense summary per person", () => {
+  const ids = ["rumi", "sami", "tamim", "nabil"];
+  it("shows paid, share and balance, ignoring fund-paid costs", () => {
+    const nets = sharedCostNets(
+      [
+        { id: "a", category: "shared", amount: 400, payerId: "rumi", participants: ids, status: "approved" },
+        { id: "b", category: "shared", amount: 200, payerId: "sami", participants: ids, status: "approved" },
+        { id: "c", category: "shared", amount: 999, payerId: "expense_fund", participants: ids, status: "approved" },
+        { id: "d", category: "shared", amount: 80, payerId: "tamim", participants: ids, status: "pending" },
+      ],
+      ids,
+    );
+    expect(nets.rumi).toEqual({ paid: 400, share: 150, net: 250 });
+    expect(nets.sami.net).toBe(50);
+    expect(nets.tamim.net).toBe(-150);
+    expect(nets.nabil.net).toBe(-150);
+  });
+});

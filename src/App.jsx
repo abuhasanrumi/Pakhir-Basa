@@ -395,7 +395,7 @@ export function App() {
   const navigation = [
     { id: "dashboard", label: "Home", icon: CalendarCheck },
     { id: "meals", label: "Meals", icon: Soup },
-    { id: "money", label: "Money", icon: Wallet },
+    { id: "money", label: "Meal fund", icon: Wallet },
     { id: "expenses", label: "Expenses", icon: Receipt },
     { id: "members", label: "People", icon: Users, adminOnly: true },
     { id: "history", label: "Old Months", icon: Banknote },
@@ -593,7 +593,6 @@ export function App() {
             member={member}
             messCash={messCash}
             onAdd={openQuickAdd}
-            onOpenExpenses={() => goTo("expenses")}
             setMessage={setMessage}
             totals={totals}
           />

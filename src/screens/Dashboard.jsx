@@ -158,7 +158,7 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
           <Store size={18} /> Pay merchant
         </button>
         <button className="secondary" onClick={() => onOpenView("money")}>
-          <Wallet size={18} /> All money
+          <Wallet size={18} /> Meal fund
         </button>
       </section>
 

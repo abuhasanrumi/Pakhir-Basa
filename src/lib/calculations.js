@@ -114,6 +114,31 @@ export function expenseFundBalance(expenses = []) {
     }, 0);
 }
 
+// Shared costs paid from people's own pockets: what each paid, their share,
+// and the difference. Positive = gets back, negative = still owes.
+export function sharedCostNets(expenses = [], memberIds = []) {
+  const nets = Object.fromEntries(memberIds.map((id) => [id, { paid: 0, share: 0 }]));
+  const row = (id) => {
+    if (!nets[id]) nets[id] = { paid: 0, share: 0 };
+    return nets[id];
+  };
+  expenses
+    .filter((expense) => expense.status === "approved")
+    .forEach((expense) => {
+      const amount = taka(expense.amount);
+      // Fund- and mess-cash-paid costs aren't owed to a person, so nobody pays anyone back for them.
+      if (!isSharedExpense(expense) || isPaidFromFund(expense) || !expense.payerId || expense.payerId === "mess_cash") return;
+      const payer = expense.payerId;
+      row(payer).paid = taka(row(payer).paid + amount);
+      Object.entries(splitExpense(expense)).forEach(([id, share]) => {
+        row(id).share = taka(row(id).share + share);
+      });
+    });
+  return Object.fromEntries(
+    Object.entries(nets).map(([id, item]) => [id, { ...item, net: taka(item.paid - item.share) }]),
+  );
+}
+
 // The expenses that affect people's balances this month.
 export function expensesForLedger(expenses = [], isCalculatedMonth = false) {
   const charged = expenses.filter((expense) => !isFundTopUp(expense) && !isPaidFromFund(expense));
@@ -203,6 +228,7 @@ export function calculateLedger({
       if (isMealRateExpense) return;
       // Basa vara fund money: already paid through rent, so it never touches balances.
       if (isFundTopUp(expense) || isPaidFromFund(expense)) return;
+
 
       // Someone paid a shared cost from their own pocket: credit them the full amount.
       if (isSharedExpense(expense) && expense.payerId && expense.payerId !== "mess_cash") {

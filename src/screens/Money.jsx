@@ -29,7 +29,7 @@ function createdSeconds(item) {
 }
 
 // One feed for every money movement this month: deposits in, merchant payments and bazaar out.
-export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin, isCalculatedMonth, member, messCash, onAdd, onOpenExpenses, setMessage, totals }) {
+export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin, isCalculatedMonth, member, messCash, onAdd, setMessage, totals }) {
   const [filter, setFilter] = useState("all");
   const [openItem, setOpenItem] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -180,9 +180,6 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
           ) : null}
           <button className="secondary" type="button" onClick={() => onAdd("merchant")}>
             <Store size={18} /> Pay merchant
-          </button>
-          <button className="secondary" type="button" onClick={onOpenExpenses}>
-            <Receipt size={18} /> Expenses
           </button>
         </div>
       </section>
