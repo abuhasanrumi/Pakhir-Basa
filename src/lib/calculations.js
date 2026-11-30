@@ -65,10 +65,59 @@ export function splitExpense(expense) {
     }, {});
   }
 
-  return participants.reduce((shares, memberId) => {
-    shares[memberId] = taka(amount / participants.length);
+  // Equal split; the last person takes the rounding remainder so shares add up exactly.
+  const base = taka(amount / participants.length);
+  return participants.reduce((shares, memberId, index) => {
+    shares[memberId] = index === participants.length - 1 ? taka(amount - base * (participants.length - 1)) : base;
     return shares;
   }, {});
+}
+
+// Shared mess costs (mosquito coil, gas, cleaning…) that are split between people.
+// They never touch the meal rate, and count in both fixed-rate and bazaar months.
+export const SHARED_EXPENSE = "shared";
+
+export function isSharedExpense(expense) {
+  return expense?.category === SHARED_EXPENSE;
+}
+
+// Shared costs are always split equally between everyone in the month,
+// so someone added to the month later shares the earlier costs too.
+export function splitSharedBetween(expenses = [], memberIds = []) {
+  if (!memberIds.length) return expenses;
+  return expenses.map((expense) =>
+    isSharedExpense(expense) ? { ...expense, splitMethod: "equal", participants: memberIds, customShares: {} } : expense,
+  );
+}
+
+// The expense fund: extra money from basa vara (house rent) kept for mess costs.
+// Top-ups go in as category "fund"; expenses paid from it use payerId "expense_fund".
+// Everyone already paid into it through rent, so nobody is charged again for those.
+export const EXPENSE_FUND = "expense_fund";
+export const FUND_TOP_UP = "fund";
+
+export function isFundTopUp(expense) {
+  return expense?.category === FUND_TOP_UP;
+}
+
+export function isPaidFromFund(expense) {
+  return isSharedExpense(expense) && expense.payerId === EXPENSE_FUND;
+}
+
+export function expenseFundBalance(expenses = []) {
+  return expenses
+    .filter((expense) => expense.status === "approved")
+    .reduce((sum, expense) => {
+      if (isFundTopUp(expense)) return taka(sum + Number(expense.amount || 0));
+      if (isPaidFromFund(expense)) return taka(sum - Number(expense.amount || 0));
+      return sum;
+    }, 0);
+}
+
+// The expenses that affect people's balances this month.
+export function expensesForLedger(expenses = [], isCalculatedMonth = false) {
+  const charged = expenses.filter((expense) => !isFundTopUp(expense) && !isPaidFromFund(expense));
+  return isCalculatedMonth ? charged : charged.filter(isSharedExpense);
 }
 
 export function calculateLedger({ 
@@ -87,6 +136,7 @@ export function calculateLedger({
       owed: 0,         /* Total owed (Meals + Expense Share) */
       mealCost: 0,     /* Subtotal meal costs incurred */
       expenseCost: 0,  /* Subtotal utility/other shared expense costs */
+      paidForMess: 0,  /* Shared costs this person paid from their own pocket */
       balance: 0,
     };
     return acc;
@@ -104,6 +154,7 @@ export function calculateLedger({
         owed: 0,
         mealCost: 0,
         expenseCost: 0,
+        paidForMess: 0,
         balance: 0,
       };
     }
@@ -150,6 +201,14 @@ export function calculateLedger({
       const isMealRateExpense = getMealRateMode(settings) === "calculated" && ["bazaar", "meal"].includes(expense.category);
       
       if (isMealRateExpense) return;
+      // Basa vara fund money: already paid through rent, so it never touches balances.
+      if (isFundTopUp(expense) || isPaidFromFund(expense)) return;
+
+      // Someone paid a shared cost from their own pocket: credit them the full amount.
+      if (isSharedExpense(expense) && expense.payerId && expense.payerId !== "mess_cash") {
+        const payer = ensure(expense.payerId);
+        if (payer) payer.paidForMess = taka(payer.paidForMess + amount);
+      }
 
       // Debit all participants for their share of the expense
       const shares = splitExpense(expense);
@@ -162,9 +221,9 @@ export function calculateLedger({
     });
 
   // 4. Finalize Net Balances
-  // Balance = deposits - meal share - other expense share.
+  // Balance = deposits + shared costs they paid - meal share - other expense share.
   Object.values(ledger).forEach((row) => {
-    row.balance = taka(row.deposits - row.owed);
+    row.balance = taka(row.deposits + row.paidForMess - row.owed);
   });
 
   return ledger;
@@ -177,10 +236,10 @@ export function buildCycleSnapshot({
   deposits = [], 
   settings = {} 
 }) {
-  const ledger = calculateLedger({ members, mealEntries, expenses, deposits, settings });
+  const ledger = calculateLedger({ members, mealEntries, expenses: expenses.filter((expense) => !isFundTopUp(expense) && !isPaidFromFund(expense)), deposits, settings });
   
   const approvedMeals = mealEntries.filter((m) => m.status === "approved");
-  const approvedExpenses = expenses.filter((expense) => expense.status === "approved");
+  const approvedExpenses = expenses.filter((expense) => expense.status === "approved" && !isFundTopUp(expense));
   const approvedDeposits = deposits.filter((deposit) => deposit.status === "approved");
   const calculatedRate = getCalculatedMealRate({ mealEntries, expenses, settings });
   const mealTotal = approvedMeals.reduce((sum, entry) => {
@@ -194,6 +253,7 @@ export function buildCycleSnapshot({
       expenses: taka(
         approvedExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0),
       ),
+      expenseFund: expenseFundBalance(expenses),
       deposits: taka(approvedDeposits.reduce((sum, deposit) => sum + Number(deposit.amount || 0), 0)),
       mealRateMode: getMealRateMode(settings),
       calculatedMealRate: calculatedRate,

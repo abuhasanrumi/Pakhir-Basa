@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Check, Clock, HandCoins, Pencil, ShoppingBasket, Store, Trash2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, Clock, HandCoins, Pencil, Receipt, ShoppingBasket, Store, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { trackEvent } from "../analytics";
 import { ConfirmModal } from "../components/ConfirmModal.jsx";
@@ -6,7 +6,7 @@ import { MONEY_KINDS, MoneyForm, moneyKindOf } from "../components/MoneyForm.jsx
 import { Sheet } from "../components/Sheet.jsx";
 import { deleteRecord, updateRecord } from "../firebase";
 import { logActivity } from "../lib/activity";
-import { taka } from "../lib/calculations";
+import { splitExpense, taka } from "../lib/calculations";
 import { addDays, formatDisplayDate, formatTk, today } from "../lib/format";
 
 const FILTERS = [
@@ -29,7 +29,7 @@ function createdSeconds(item) {
 }
 
 // One feed for every money movement this month: deposits in, merchant payments and bazaar out.
-export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin, isCalculatedMonth, member, messCash, onAdd, setMessage, totals }) {
+export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin, isCalculatedMonth, member, messCash, onAdd, onOpenExpenses, setMessage, totals }) {
   const [filter, setFilter] = useState("all");
   const [openItem, setOpenItem] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -39,8 +39,9 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
   const items = useMemo(() => {
     const depositItems = deposits.map((item) => ({ ...item, kind: "deposit", collection: "deposits" }));
     const expenseItems = expenses
-      .filter((item) => isCalculatedMonth || (item.category === "meal" && item.payerId === "mess_cash"))
-      .map((item) => ({ ...item, kind: item.category === "meal" ? "merchant" : "bazaar", collection: "expenses" }));
+      .filter((item) => item.category !== "fund")
+      .filter((item) => (item.category === "shared" ? item.payerId === "mess_cash" && item.status === "approved" : isCalculatedMonth || (item.category === "meal" && item.payerId === "mess_cash")))
+      .map((item) => ({ ...item, kind: item.category === "meal" ? "merchant" : item.category === "shared" ? "shared" : "bazaar", collection: "expenses" }));
     return [...depositItems, ...expenseItems]
       .filter((item) => isAdmin || item.status === "approved" || item.createdBy === member.id || item.memberId === member.id)
       .sort((left, right) => String(right.date).localeCompare(String(left.date)) || createdSeconds(right) - createdSeconds(left));
@@ -55,7 +56,7 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
 
   const filtered = items.filter((item) => {
     if (filter === "all") return item.status !== "pending" || !isAdmin;
-    if (filter === "mine") return item.memberId === member.id || item.createdBy === member.id;
+    if (filter === "mine") return item.memberId === member.id || item.createdBy === member.id || item.payerId === member.id || (item.kind === "shared" && item.participants?.includes(member.id));
     return item.kind === filter && (item.status !== "pending" || !isAdmin);
   });
   const groups = filtered.reduce((acc, item) => {
@@ -72,7 +73,7 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
 
   async function approve(item) {
     await updateRecord(item.collection, item.id, { status: "approved" });
-    trackEvent(`${item.kind === "deposit" ? "deposit" : item.kind === "merchant" ? "merchant_payment" : "expense"}_approved`, { amount: Number(item.amount || 0) });
+    trackEvent(`${item.kind === "deposit" ? "deposit" : item.kind === "merchant" ? "merchant_payment" : item.kind === "shared" ? "shared_expense" : "expense"}_approved`, { amount: Number(item.amount || 0) });
     setMessage("Approved.");
     logActivity({ cycleId: currentCycle.id, kind: "money", member, messId: currentCycle.messId, summary: `Approved ${describe(item).title.toLowerCase()} ${formatTk(item.amount)} (${formatDisplayDate(item.date)})` });
     setOpenItem(null);
@@ -88,6 +89,15 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
     }
     if (item.kind === "merchant") {
       return { title: "Paid to merchant", detail: item.note || "From mess cash", icon: Store };
+    }
+    if (item.kind === "shared") {
+      const count = item.participants?.length || 0;
+      const payer = item.payerId === "mess_cash" ? "mess cash" : nameOf(item.payerId);
+      return {
+        title: item.title || "Shared expense",
+        detail: `Expense · paid by ${payer}${count ? ` · ${formatTk(Number(item.amount || 0) / count)} each` : ""}`,
+        icon: Receipt,
+      };
     }
     return { title: item.title || "Bazaar", detail: item.category === "bazaar" ? "Bazaar" : item.category, icon: ShoppingBasket };
   }
@@ -171,6 +181,9 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
           <button className="secondary" type="button" onClick={() => onAdd("merchant")}>
             <Store size={18} /> Pay merchant
           </button>
+          <button className="secondary" type="button" onClick={onOpenExpenses}>
+            <Receipt size={18} /> Expenses
+          </button>
         </div>
       </section>
 
@@ -228,6 +241,24 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
                   <dt>From</dt>
                   <dd>{nameOf(openItem.memberId)}</dd>
                 </div>
+              ) : null}
+              {openItem.kind === "shared" ? (
+                <>
+                  <div>
+                    <dt>Paid by</dt>
+                    <dd>{openItem.payerId === "mess_cash" ? "Mess cash" : nameOf(openItem.payerId)}</dd>
+                  </div>
+                  <div className="entry-detail__split">
+                    <dt>Each person pays</dt>
+                    <dd>
+                      {Object.entries(splitExpense(openItem)).map(([id, share]) => (
+                        <span key={id}>
+                          {nameOf(id)} <b>{formatTk(share)}</b>
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                </>
               ) : null}
               {openItem.method ? (
                 <div>
@@ -312,3 +343,4 @@ export function Money({ activeMembers, currentCycle, deposits, expenses, isAdmin
     </div>
   );
 }
+

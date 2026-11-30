@@ -297,7 +297,7 @@ function PeopleTab({ summary }) {
               <span className="settle-row__who">
                 <strong>{row.name}</strong>
                 <small>
-                  {Number(row.mealCount || 0).toFixed(1)} meals · paid {formatTk(row.deposits || 0)}
+                  {Number(row.mealCount || 0).toFixed(1)} meals · paid {formatTk(Number(row.deposits || 0) + Number(row.paidForMess || 0))}
                 </small>
               </span>
               <span className={balance < 0 ? "settle-row__amount is-due" : balance > 0 ? "settle-row__amount is-credit" : "settle-row__amount"}>
@@ -318,14 +318,20 @@ function PeopleTab({ summary }) {
                 </div>
                 {Number(row.expenseCost || 0) > 0 ? (
                   <div>
-                    <dt>Other costs</dt>
+                    <dt>Shared costs</dt>
                     <dd>{formatTk(row.expenseCost)}</dd>
                   </div>
                 ) : null}
                 <div>
-                  <dt>Paid in</dt>
+                  <dt>Deposits</dt>
                   <dd>{formatTk(row.deposits || 0)}</dd>
                 </div>
+                {Number(row.paidForMess || 0) > 0 ? (
+                  <div>
+                    <dt>Paid for mess</dt>
+                    <dd>{formatTk(row.paidForMess)}</dd>
+                  </div>
+                ) : null}
                 <div className="settle-row__total">
                   <dt>{balance < 0 ? "Still owes" : balance > 0 ? "Gets back" : "Balance"}</dt>
                   <dd>{formatTk(Math.abs(balance))}</dd>
@@ -422,13 +428,13 @@ function MoneyTab({ cycle, nameOf }) {
 
       {expenses.length ? (
         <section className="panel report-list">
-          <h3 className="report-list__title">Bazaar and costs</h3>
+          <h3 className="report-list__title">Expenses</h3>
           {expenses.map((item) => (
             <div className="money-row" key={item.id}>
               <span className="money-row__who">
                 <strong>{item.title || item.category}</strong>
                 <small>
-                  {formatDisplayDate(item.date)} · {item.category}
+                  {formatDisplayDate(item.date)} · {item.category === "fund" ? "added to expense fund" : item.category === "shared" ? `shared, paid by ${item.payerId === "mess_cash" ? "mess cash" : item.payerId === "expense_fund" ? "expense fund" : nameOf(item.payerId)}` : item.category === "meal" ? "paid to merchant" : item.category}
                 </small>
               </span>
               <strong>{formatTk(item.amount)}</strong>

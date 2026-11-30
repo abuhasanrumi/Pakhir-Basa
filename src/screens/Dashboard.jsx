@@ -38,7 +38,9 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
     const snapshot = buildCycleSnapshot({
       members: activeMembers,
       mealEntries,
-      expenses: isCalculatedMonth ? expenses : [],
+      // Keep every expense in the closed month's record; merchant payments have no split, so
+      // they never change anyone's balance.
+      expenses,
       deposits,
       settings
     });
@@ -160,7 +162,7 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
         </button>
       </section>
 
-      <MemberSummaryTable isCalculatedMonth={isCalculatedMonth} ledger={ledger} members={members} mealStats={memberMealStats} />
+      <MemberSummaryTable isCalculatedMonth={isCalculatedMonth || Object.values(ledger).some((row) => row.expenseCost > 0 || row.paidForMess > 0)} ledger={ledger} members={members} mealStats={memberMealStats} />
       <MealCalendar activeMembers={activeMembers} mealsByDate={mealsByDate} onOpenSession={isAdmin ? openMealSession : null} selectedDate={selectedDate} setSelectedDate={setSelectedDate} settings={settings} activeRate={totals.mealRate} />
       {isAdmin ? (
         <section className="admin-danger-zone">
@@ -227,7 +229,7 @@ export function MemberSummaryTable({ isCalculatedMonth, ledger, mealStats, membe
             <div className="balance-row__who">
               <strong>{row.name}</strong>
               <span>
-                {Number(mealStats[row.memberId]?.meals || 0).toFixed(1)} meals · paid {formatTk(row.deposits || 0)}
+                {Number(mealStats[row.memberId]?.meals || 0).toFixed(1)} meals · paid {formatTk(Number(row.deposits || 0) + Number(row.paidForMess || 0))}
               </span>
             </div>
             <div className={row.balance >= 0 ? "balance-row__amount is-credit" : "balance-row__amount is-due"}>
@@ -246,7 +248,7 @@ export function MemberSummaryTable({ isCalculatedMonth, ledger, mealStats, membe
               <th>Meal count</th>
               <th>Deposits</th>
               <th>Meal share</th>
-              {isCalculatedMonth ? <th>Expense share</th> : null}
+              {isCalculatedMonth ? <th>Shared costs</th> : null}
               <th>Balance</th>
             </tr>
           </thead>
@@ -260,7 +262,10 @@ export function MemberSummaryTable({ isCalculatedMonth, ledger, mealStats, membe
                   </div>
                 </td>
                 <td>{Number(mealStats[row.memberId]?.meals || 0).toFixed(1)}</td>
-                <td>{formatTk(row.deposits || 0)}</td>
+                <td>
+                  {formatTk(row.deposits || 0)}
+                  {row.paidForMess > 0 ? <small className="cell-note">+ {formatTk(row.paidForMess)} paid for mess</small> : null}
+                </td>
                 <td>{formatTk(row.mealCost)}</td>
                 {isCalculatedMonth ? <td>{formatTk(row.expenseCost)}</td> : null}
                 <td className={row.balance >= 0 ? "positive" : "negative"}>{formatTk(row.balance)}</td>
@@ -304,7 +309,6 @@ export function MealCalendar({ activeMembers, activeRate, mealsByDate, onOpenSes
         <p>Tap a date to see what happened that day.</p>
       </div>
       <div className="calendar-toolbar">
-        <input type="month" value={selectedDate.slice(0, 7)} onChange={(event) => setSelectedDate(`${event.target.value}-01`)} />
         <DateInput label="Selected date" value={selectedDate} onChange={setSelectedDate} />
       </div>
       <div className="calendar-grid">

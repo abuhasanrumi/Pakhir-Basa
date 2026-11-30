@@ -1,5 +1,5 @@
 import { onAuthStateChanged } from "firebase/auth";
-import { Banknote, CalendarCheck, LayoutGrid, LogOut, Plus, ScrollText, Soup, Users, Wallet } from "lucide-react";
+import { Banknote, CalendarCheck, LayoutGrid, LogOut, Plus, Receipt, ScrollText, Soup, Users, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { identifyAnalyticsUser, trackEvent, trackPageView } from "./analytics";
 import { AssistantSheet } from "./components/AssistantSheet.jsx";
@@ -14,13 +14,14 @@ import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { trackedSignOut } from "./lib/actions";
 import { readLocalCache, writeLocalCache } from "./lib/cache";
 import { today } from "./lib/format";
-import { calculateLedger, getCalculatedMealRate, getMealEntryRate, getMealRateMode, taka } from "./lib/calculations";
+import { calculateLedger, expensesForLedger, getCalculatedMealRate, getMealEntryRate, getMealRateMode, isSharedExpense, splitSharedBetween, taka } from "./lib/calculations";
 import { enrichMembershipsWithMessNames, flattenDailyMeals } from "./lib/meals";
 import { Dashboard } from "./screens/Dashboard.jsx";
 import { Money } from "./screens/Money.jsx";
 import { History } from "./screens/History.jsx";
 import { LoginScreen } from "./screens/LoginScreen.jsx";
 import { Activity } from "./screens/Activity.jsx";
+import { Expenses } from "./screens/Expenses.jsx";
 import { MealsScreen } from "./screens/Meals.jsx";
 import { Members } from "./screens/Members.jsx";
 import { MessSetupScreen } from "./screens/MessSetupScreen.jsx";
@@ -163,7 +164,7 @@ export function App() {
 
   const { rows: dailyMeals, serverSynced: dailyMealsSynced } = useCollection("dailyMeals", { cycleId: currentCycle?.id, messId, orderBy: "date", retryToken, skip: !currentCycle || !messId });
   const mealEntries = useMemo(() => flattenDailyMeals(dailyMeals), [dailyMeals]);
-  const { rows: expenses, serverSynced: expensesSynced } = useCollection("expenses", { cycleId: currentCycle?.id, messId, orderBy: "date", retryToken, skip: !currentCycle || !messId });
+  const { rows: expenseRows, serverSynced: expensesSynced } = useCollection("expenses", { cycleId: currentCycle?.id, messId, orderBy: "date", retryToken, skip: !currentCycle || !messId });
   const { rows: deposits, serverSynced: depositsSynced } = useCollection("deposits", { cycleId: currentCycle?.id, messId, orderBy: "date", retryToken, skip: !currentCycle || !messId });
   const { rows: settingsRows, serverSynced: settingsSynced } = useCollection("settings", { messId, retryToken, skip: !member || !messId });
   const { rows: plans } = useCollection("mealPlans", { messId, retryToken, skip: !member || !messId });
@@ -179,6 +180,8 @@ export function App() {
   const householdActiveMembers = members.filter((item) => item.active);
   const cycleMemberIds = currentCycle?.memberIds || [];
   const activeMembers = householdActiveMembers.filter((item) => cycleMemberIds.includes(item.id));
+  const activeMemberKey = activeMembers.map((item) => item.id).join(",");
+  const expenses = useMemo(() => splitSharedBetween(expenseRows, activeMemberKey ? activeMemberKey.split(",") : []), [expenseRows, activeMemberKey]);
   const isCalculatedMonth = getMealRateMode(settings) === "calculated";
   const baseServerSynced = membersSynced && cyclesSynced && settingsSynced;
   const cycleServerSynced = !currentCycle || (dailyMealsSynced && depositsSynced && (!isCalculatedMonth || expensesSynced));
@@ -230,7 +233,7 @@ export function App() {
   }, [activeView, readOnlyMode, selectedHistoryCycleId, currentCycle?.id, dailyMeals.length, expenses.length, deposits.length, members.length]);
 
   const ledger = useMemo(
-    () => calculateLedger({ members: activeMembers, mealEntries, expenses: isCalculatedMonth ? expenses : [], deposits, settings }),
+    () => calculateLedger({ members: activeMembers, mealEntries, expenses: expensesForLedger(expenses, isCalculatedMonth), deposits, settings }),
     [activeMembers, mealEntries, expenses, deposits, settings, isCalculatedMonth],
   );
 
@@ -238,7 +241,7 @@ export function App() {
     () => dailyMeals.filter((entry) => entry.status === "pending").length +
       (isCalculatedMonth
         ? expenses.filter((expense) => expense.status === "pending").length
-        : expenses.filter((expense) => expense.status === "pending" && expense.category === "meal" && expense.payerId === "mess_cash").length) +
+        : expenses.filter((expense) => expense.status === "pending" && ((expense.category === "meal" && expense.payerId === "mess_cash") || isSharedExpense(expense) || expense.category === "fund")).length) +
       deposits.filter((d) => d.status === "pending").length,
     [dailyMeals, expenses, deposits, isCalculatedMonth],
   );
@@ -393,12 +396,13 @@ export function App() {
     { id: "dashboard", label: "Home", icon: CalendarCheck },
     { id: "meals", label: "Meals", icon: Soup },
     { id: "money", label: "Money", icon: Wallet },
+    { id: "expenses", label: "Expenses", icon: Receipt },
     { id: "members", label: "People", icon: Users, adminOnly: true },
     { id: "history", label: "Old Months", icon: Banknote },
     { id: "activity", label: "Activity", icon: ScrollText },
   ].filter((item) => (!item.adminOnly || isAdmin) && (!item.calculatedOnly || isCalculatedMonth));
 
-  const moreViewIds = ["members", "history", "activity"];
+  const moreViewIds = ["expenses", "members", "history", "activity"];
   const primaryTabs = navigation.filter((item) => !moreViewIds.includes(item.id));
   const moreItems = navigation.filter((item) => moreViewIds.includes(item.id));
   const activeLabel = navigation.find((item) => item.id === activeView)?.label || "Home";
@@ -589,9 +593,13 @@ export function App() {
             member={member}
             messCash={messCash}
             onAdd={openQuickAdd}
+            onOpenExpenses={() => goTo("expenses")}
             setMessage={setMessage}
             totals={totals}
           />
+        ) : null}
+        {activeView === "expenses" ? (
+          <Expenses activeMembers={activeMembers} currentCycle={currentCycle} expenses={expenses} isAdmin={isAdmin} member={member} setMessage={setMessage} />
         ) : null}
         {activeView === "members" && isAdmin ? <Members currentCycle={currentCycle} currentMess={currentMess} ledger={ledger} member={member} members={members} setCurrentCycle={setCurrentCycle} setMessage={setMessage} /> : null}
         {activeView === "activity" ? <Activity entries={activity} /> : null}
