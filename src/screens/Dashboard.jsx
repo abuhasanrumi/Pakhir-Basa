@@ -1,20 +1,22 @@
-import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { collection, doc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { CalendarCheck, ChevronRight, Lock, Pencil, CircleDollarSign, ClipboardCheck, HandCoins, Moon, Plus, ShoppingBasket, Soup, Store, Sun, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { trackEvent } from "../analytics";
-import { ConfirmModal } from "../components/ConfirmModal.jsx";
 import { DateInput } from "../components/DateInput.jsx";
 import { Metric } from "../components/Metric.jsx";
 import { Sheet } from "../components/Sheet.jsx";
 import { db } from "../firebase";
 import { buildCycleSnapshot, getMealEntryRate, getMealRateMode, splitMeal, taka } from "../lib/calculations";
-import { formatTk, today } from "../lib/format";
+import { addDays, formatDisplayDate, formatTk, today } from "../lib/format";
 import { cutoffsOf, dayPlan, formatCutoff, headcount, isLocked, planFor } from "../lib/mealPlans";
 import { buildMemberMealStats, groupMealsByDate } from "../lib/meals";
 import { savePlan } from "./MealPlan.jsx";
 
-export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCalculatedMonth, ledger, mealEntries, member, members, onAdd, onOpenView, openMealSession, pendingCount, plans = [], setActiveView, setCurrentCycle, setMobileSidebarOpen, setSelectedHistoryCycleId, setMessage, totals, deposits, messCash, settings }) {
+export function Dashboard({ activeMembers, currentCycle, dailyMeals = [], expenses, isAdmin, isCalculatedMonth, ledger, mealEntries, member, members, onAdd, onOpenView, openMealSession, pendingCount, plans = [], setActiveView, setCurrentCycle, setMobileSidebarOpen, setSelectedHistoryCycleId, setMessage, totals, deposits, messCash, settings }) {
   const [confirmClose, setConfirmClose] = useState(false);
+  const [closeDate, setCloseDate] = useState(today());
+  const [closePhrase, setClosePhrase] = useState("");
+  const [isClosing, setIsClosing] = useState(false);
   const [selectedDate, setSelectedDate] = useState(today());
   const approvedMeals = mealEntries.filter((entry) => entry.status === "approved");
   const memberMealStats = useMemo(() => buildMemberMealStats({ members: activeMembers, mealEntries: approvedMeals, settings, activeRate: totals.mealRate }), [activeMembers, approvedMeals, settings, totals.mealRate]);
@@ -34,36 +36,109 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
       ? `Total ${formatTk(totals.meals)} · already paid ${formatTk(mealMerchantPaid)} · ${formatTk(Math.abs(mealPaymentGap))} extra`
       : `Total ${formatTk(totals.meals)} · already paid ${formatTk(mealMerchantPaid)}`;
 
+  // Firestore rejects undefined values; old entries can be missing optional fields.
+  function withoutUndefined(value) {
+    if (Array.isArray(value)) return value.map(withoutUndefined);
+    if (value && Object.getPrototypeOf(value) === Object.prototype) {
+      return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => [key, withoutUndefined(item)]));
+    }
+    return value;
+  }
+
+  // Default last day: the end of the month this cycle started in, or today if that hasn't come yet.
+  function defaultCloseDate() {
+    const start = currentCycle?.startDate || today();
+    const first = new Date(`${start.slice(0, 7)}-01T00:00:00`);
+    const monthEnd = addDays(`${start.slice(0, 7)}-01`, new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate() - 1);
+    return monthEnd < today() ? monthEnd : today();
+  }
+
+  // Everything dated after the last day moves to the next month instead of being closed.
+  const laterMeals = dailyMeals.filter((day) => day.date > closeDate);
+  const laterMoney = [...expenses, ...deposits].filter((item) => item.date > closeDate);
+  const nextStart = addDays(closeDate, 1);
+  const nextName = new Date(`${nextStart}T00:00:00`).toLocaleString("en", { month: "long", year: "numeric" });
+  const startsNextMonth = closeDate < today() || laterMeals.length > 0 || laterMoney.length > 0;
+  const closeDateError = !closeDate
+    ? "Pick the last day."
+    : currentCycle?.startDate && closeDate < currentCycle.startDate
+      ? `The month started on ${formatDisplayDate(currentCycle.startDate)}.`
+      : closeDate > today()
+        ? "The last day can’t be in the future."
+        : "";
+
   async function closeCycle() {
-    const snapshot = buildCycleSnapshot({
-      members: activeMembers,
-      mealEntries,
-      // Keep every expense in the closed month's record; merchant payments have no split, so
-      // they never change anyone's balance.
-      expenses,
-      deposits,
-      settings
-    });
+    if (closeDateError || isClosing) return;
+    setIsClosing(true);
+    try {
+      const keep = (item) => !item.date || item.date <= closeDate;
+      const snapshot = buildCycleSnapshot({
+        members: activeMembers,
+        mealEntries: mealEntries.filter(keep),
+        // Keep every expense in the closed month's record; merchant payments have no split, so
+        // they never change anyone's balance.
+        expenses: expenses.filter(keep),
+        deposits: deposits.filter(keep),
+        settings,
+      });
 
-    await updateDoc(doc(db, "cycles", currentCycle.id), {
-      status: "closed",
-      endDate: today(),
-      closedAt: serverTimestamp(),
-      snapshot,
-    });
+      const batch = writeBatch(db);
+      batch.update(doc(db, "cycles", currentCycle.id), {
+        status: "closed",
+        endDate: closeDate,
+        closedAt: serverTimestamp(),
+        snapshot: withoutUndefined(snapshot),
+        updatedAt: serverTimestamp(),
+      });
 
-    setActiveView("history");
-    setSelectedHistoryCycleId(currentCycle.id);
-    setMobileSidebarOpen(false);
-    setCurrentCycle(null);
-    setConfirmClose(false);
-    setMessage("Month closed. You can start the next one whenever you’re ready.");
-    trackEvent("cycle_closed", {
-      meal_rate_mode: getMealRateMode(settings),
-      member_count: activeMembers.length,
-      meal_count: totals.boxes,
-      pending_count: pendingCount,
-    });
+      let nextCycle = null;
+      if (startsNextMonth) {
+        const nextRef = doc(collection(db, "cycles"));
+        nextCycle = {
+          messId: currentCycle.messId,
+          name: nextName,
+          status: "open",
+          startDate: nextStart,
+          mealRateMode: currentCycle.mealRateMode || getMealRateMode(settings),
+          mealRate: Number(currentCycle.mealRate ?? settings.mealRate) || 70,
+          memberIds: currentCycle.memberIds || activeMembers.map((person) => person.id),
+          createdBy: member.id,
+        };
+        batch.set(nextRef, { ...nextCycle, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        nextCycle = { id: nextRef.id, ...nextCycle };
+        laterMeals.forEach((day) => batch.update(doc(db, "dailyMeals", day.id), { cycleId: nextRef.id, updatedAt: serverTimestamp() }));
+        expenses.filter((item) => !keep(item)).forEach((item) => batch.update(doc(db, "expenses", item.id), { cycleId: nextRef.id, updatedAt: serverTimestamp() }));
+        deposits.filter((item) => !keep(item)).forEach((item) => batch.update(doc(db, "deposits", item.id), { cycleId: nextRef.id, updatedAt: serverTimestamp() }));
+      }
+      await batch.commit();
+
+      setConfirmClose(false);
+      setMobileSidebarOpen(false);
+      if (nextCycle) {
+        setCurrentCycle(nextCycle);
+        setActiveView("dashboard");
+        setMessage(`${currentCycle.name || "Month"} closed on ${formatDisplayDate(closeDate)}. ${nextName} started on ${formatDisplayDate(nextStart)}${laterMeals.length || laterMoney.length ? " with the meals and money after that day" : ""}.`);
+      } else {
+        setActiveView("history");
+        setSelectedHistoryCycleId(currentCycle.id);
+        setCurrentCycle(null);
+        setMessage("Month closed. You can start the next one whenever you’re ready.");
+      }
+      trackEvent("cycle_closed", {
+        meal_rate_mode: getMealRateMode(settings),
+        member_count: activeMembers.length,
+        meal_count: totals.boxes,
+        pending_count: pendingCount,
+        moved_days: laterMeals.length,
+        moved_money: laterMoney.length,
+        started_next: Boolean(nextCycle),
+      });
+    } catch (error) {
+      console.error("Close month failed", error);
+      setMessage(error.code === "permission-denied" ? "Only an admin can close the month." : `Couldn’t close the month: ${error.message}`);
+    } finally {
+      setIsClosing(false);
+    }
   }
 
   return (
@@ -172,6 +247,8 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
             <p>This locks the month and saves the final balances for everyone.</p>
           </div>
           <button className="danger close-cycle-button" onClick={() => {
+            setCloseDate(defaultCloseDate());
+            setClosePhrase("");
             setConfirmClose(true);
             trackEvent("close_cycle_modal_opened", { meal_rate_mode: getMealRateMode(settings), pending_count: pendingCount });
           }}>
@@ -179,15 +256,56 @@ export function Dashboard({ activeMembers, currentCycle, expenses, isAdmin, isCa
           </button>
         </section>
       ) : null}
-      <ConfirmModal
-        confirmLabel="Close month"
-        message="This will lock the current month and save the final report. After that, you can start a fresh month."
-        onCancel={() => setConfirmClose(false)}
-        onConfirm={closeCycle}
-        open={confirmClose}
-        requiredPhrase="close month"
-        title="Close this month?"
-      />
+      {confirmClose ? (
+        <Sheet title="Close this month" onClose={() => setConfirmClose(false)}>
+          <div className="close-month">
+            <label className="money-form__date">
+              <span className="field-label">Last day of {currentCycle?.name || "this month"}</span>
+              <DateInput label="Last day" showToday value={closeDate} onChange={setCloseDate} />
+            </label>
+
+            {closeDateError ? (
+              <div className="meal-form-error">{closeDateError}</div>
+            ) : (
+              <ul className="close-month__summary">
+                <li>
+                  <Lock size={16} />
+                  <span>
+                    Meals, deposits and expenses up to <b>{formatDisplayDate(closeDate)}</b> are locked into {currentCycle?.name || "this month"}’s final report.
+                  </span>
+                </li>
+                {startsNextMonth ? (
+                  <li>
+                    <CalendarCheck size={16} />
+                    <span>
+                      <b>{nextName}</b> starts on {formatDisplayDate(nextStart)} with the same people and meal rate
+                      {laterMeals.length || laterMoney.length
+                        ? `. ${[laterMeals.length ? `${laterMeals.length} meal ${laterMeals.length === 1 ? "day" : "days"}` : "", laterMoney.length ? `${laterMoney.length} money ${laterMoney.length === 1 ? "entry" : "entries"}` : ""].filter(Boolean).join(" and ")} after that day move there as they are.`
+                        : "."}
+                    </span>
+                  </li>
+                ) : (
+                  <li>
+                    <CalendarCheck size={16} />
+                    <span>You can start the next month whenever you’re ready.</span>
+                  </li>
+                )}
+              </ul>
+            )}
+
+            <label className="confirm-modal__phrase">
+              <span>
+                Type <strong>close month</strong> to continue
+              </span>
+              <input value={closePhrase} onChange={(event) => setClosePhrase(event.target.value)} />
+            </label>
+
+            <button className="danger money-form__submit" disabled={Boolean(closeDateError) || closePhrase.trim().toLowerCase() !== "close month" || isClosing} type="button" onClick={closeCycle}>
+              <Lock size={18} /> {isClosing ? "Closing…" : `Close on ${formatDisplayDate(closeDate)}`}
+            </button>
+          </div>
+        </Sheet>
+      ) : null}
     </div>
   );
 }

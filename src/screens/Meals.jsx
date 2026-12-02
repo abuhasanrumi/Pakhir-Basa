@@ -435,7 +435,8 @@ function SessionForm({ activeMembers, calculatedRate, currentCycle, date, draft 
       }
     }
 
-    const docId = `${currentCycle.messId}_${currentCycle.id}_${date}`;
+    // A day carried over from a closed month keeps its original id, so reuse the saved one.
+    const docId = existingDailyMeal?.id || `${currentCycle.messId}_${currentCycle.id}_${date}`;
     const otherSession = session === "lunch" ? "dinner" : "lunch";
     // Only this meal is written; the other one keeps whatever is saved (merge write).
     const payload = {

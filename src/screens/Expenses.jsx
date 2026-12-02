@@ -1,4 +1,4 @@
-import { Check, Clock, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Users, Wallet } from "lucide-react";
+import { Check, Clock, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Undo2, Users, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { trackEvent } from "../analytics";
 import { ConfirmModal } from "../components/ConfirmModal.jsx";
@@ -66,6 +66,25 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
     return item.createdBy === member.id && item.status === "pending";
   }
 
+  // Someone paid from their own pocket; the expense fund now pays them back.
+  // The cost becomes fund-paid, so the payer isn't credited and nobody is charged a share.
+  const repayable = approved.filter((item) => item.payerId && item.payerId !== EXPENSE_FUND && item.payerId !== "mess_cash");
+
+  async function repayFromFund(item) {
+    await updateRecord("expenses", item.id, { payerId: EXPENSE_FUND, repaidTo: item.payerId, repaidOn: today() });
+    trackEvent("expense_repaid_from_fund", { amount: Number(item.amount || 0) });
+    logActivity({ cycleId: currentCycle.id, kind: "money", member, messId: currentCycle.messId, summary: `Repaid ${nameOf(item.payerId)} ${formatTk(item.amount)} from the expense fund for ${item.title || "an expense"}` });
+    setMessage(`${nameOf(item.payerId)} got ${formatTk(item.amount)} back from the expense fund.`);
+    setSheet(null);
+  }
+
+  async function undoRepay(item) {
+    await updateRecord("expenses", item.id, { payerId: item.repaidTo, repaidTo: "", repaidOn: "" });
+    logActivity({ cycleId: currentCycle.id, kind: "money", member, messId: currentCycle.messId, summary: `Undid fund repayment to ${nameOf(item.repaidTo)} for ${item.title || "an expense"}` });
+    setMessage("Repayment undone.");
+    setSheet(null);
+  }
+
   async function approve(item) {
     await updateRecord("expenses", item.id, { status: "approved" });
     trackEvent("shared_expense_approved", { amount: Number(item.amount || 0) });
@@ -83,7 +102,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
           <span className="expense-row__text">
             <strong>{isFund ? item.title || "Basa vara extra" : item.title || "Expense"}</strong>
             <small>
-              {isFund ? "Added to expense fund" : isPaidFromFund(item) ? "Paid from expense fund" : `${nameOf(item.payerId)} paid${headCount ? ` · ${formatTk(shareOf(item))} each` : ""}`}
+              {isFund ? "Added to expense fund" : isPaidFromFund(item) ? (item.repaidTo ? `${nameOf(item.repaidTo)} paid · repaid from fund` : "Paid from expense fund") : `${nameOf(item.payerId)} paid${headCount ? ` · ${formatTk(shareOf(item))} each` : ""}`}
               {item.status === "pending" ? (
                 <em>
                   <Clock size={11} /> pending
@@ -163,6 +182,36 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
             Waiting for approval <b>{pending.length}</b>
           </h3>
           {pending.map((item) => renderRow(item, { withApprove: true }))}
+        </section>
+      ) : null}
+
+      {isAdmin && repayable.length ? (
+        <section className="panel repay-panel">
+          <div className="repay-panel__head">
+            <h3>
+              <PiggyBank size={18} /> Pay back from fund
+            </h3>
+            <p>
+              These were paid from someone’s pocket. Repay them from the expense fund ({formatTk(fundBalance)} left) and nobody is charged a share.
+            </p>
+          </div>
+          {repayable.map((item) => (
+            <div className="repay-row" key={item.id}>
+              <span className="repay-row__text">
+                <strong>{item.title || "Expense"}</strong>
+                <small>
+                  {nameOf(item.payerId)} paid · {formatDisplayDate(item.date)}
+                </small>
+              </span>
+              <b>{formatTk(item.amount)}</b>
+              <button className="secondary repay-row__button" type="button" onClick={() => repayFromFund(item)}>
+                Repay {nameOf(item.payerId)}
+              </button>
+            </div>
+          ))}
+          {repayable.reduce((sum, item) => sum + Number(item.amount || 0), 0) > fundBalance ? (
+            <p className="repay-panel__warn">The fund doesn’t have enough to repay all of these.</p>
+          ) : null}
         </section>
       ) : null}
 
@@ -269,8 +318,14 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
                 <>
                   <div>
                     <dt>Paid by</dt>
-                    <dd>{nameOf(open.payerId)}</dd>
+                    <dd>{open.repaidTo ? nameOf(open.repaidTo) : nameOf(open.payerId)}</dd>
                   </div>
+                  {open.repaidTo ? (
+                    <div>
+                      <dt>Repaid</dt>
+                      <dd>From expense fund{open.repaidOn ? ` · ${formatDisplayDate(open.repaidOn)}` : ""}</dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt>Each person pays</dt>
                     <dd>{isPaidFromFund(open) ? "Nothing, the fund paid" : `${formatTk(shareOf(open))} × ${headCount}`}</dd>
@@ -287,6 +342,16 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
               </div>
             </dl>
             <div className="entry-detail__actions">
+              {isAdmin && open.status === "approved" && repayable.some((item) => item.id === open.id) ? (
+                <button className="primary" type="button" onClick={() => repayFromFund(open)}>
+                  <PiggyBank size={18} /> Repay {nameOf(open.payerId)} from fund
+                </button>
+              ) : null}
+              {isAdmin && open.repaidTo ? (
+                <button className="secondary" type="button" onClick={() => undoRepay(open)}>
+                  <Undo2 size={18} /> Undo repay
+                </button>
+              ) : null}
               {isAdmin && open.status === "pending" ? (
                 <button className="primary" type="button" onClick={() => approve(open)}>
                   <Check size={18} /> Approve

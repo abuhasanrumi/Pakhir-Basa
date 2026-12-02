@@ -14,7 +14,7 @@ export const MONEY_KINDS = {
   fund: { title: "Add to expense fund", editTitle: "Edit fund money", collection: "expenses", chips: [500, 1000, 1500, 2000] },
 };
 
-const FUND_SOURCES = ["Basa vara extra", "Leftover from last month"];
+const FUND_SOURCES = ["Basa vara extra"];
 
 const SHARED_SUGGESTIONS = ["Mosquito coil", "Gas", "Cleaning", "Toiletries", "Electricity", "Internet"];
 
@@ -81,6 +81,8 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
         amount: numericAmount,
         note: "",
         payerId,
+        // Keep "repaid from fund" only while the fund is still the payer.
+        repaidTo: payerId === "expense_fund" ? entry?.repaidTo || "" : "",
         splitMethod: "equal",
         participants,
         customShares: {},

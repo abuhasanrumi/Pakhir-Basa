@@ -537,6 +537,7 @@ export function App() {
           <Dashboard
             activeMembers={activeMembers}
             currentCycle={currentCycle}
+            dailyMeals={dailyMeals}
             expenses={expenses}
             isCalculatedMonth={isCalculatedMonth}
             isAdmin={isAdmin}
