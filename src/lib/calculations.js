@@ -114,28 +114,47 @@ export function expenseFundBalance(expenses = []) {
     }, 0);
 }
 
-// Shared costs paid from people's own pockets: what each paid, their share,
-// and the difference. Positive = gets back, negative = still owes.
+// An other expense someone paid from their own pocket is not split. It waits for the expense
+// fund to repay them; only if the fund can't, an admin splits it between everyone (splitShared).
+export function isSplitShared(expense) {
+  return isSharedExpense(expense) && expense.splitShared === true;
+}
+
+export function isWaitingForFund(expense) {
+  return isSharedExpense(expense) && expense.status === "approved" && Boolean(expense.payerId) && expense.payerId !== EXPENSE_FUND && expense.payerId !== "mess_cash" && !isSplitShared(expense);
+}
+
+// Per person for other expenses: what they paid from their pocket, what the fund gave back,
+// their share of any split costs, and what's left. Positive = still owed to them.
 export function sharedCostNets(expenses = [], memberIds = []) {
-  const nets = Object.fromEntries(memberIds.map((id) => [id, { paid: 0, share: 0 }]));
+  const blank = () => ({ paid: 0, fromFund: 0, share: 0 });
+  const nets = Object.fromEntries(memberIds.map((id) => [id, blank()]));
   const row = (id) => {
-    if (!nets[id]) nets[id] = { paid: 0, share: 0 };
+    if (!nets[id]) nets[id] = blank();
     return nets[id];
   };
   expenses
-    .filter((expense) => expense.status === "approved")
+    .filter((expense) => expense.status === "approved" && isSharedExpense(expense))
     .forEach((expense) => {
       const amount = taka(expense.amount);
-      // Fund- and mess-cash-paid costs aren't owed to a person, so nobody pays anyone back for them.
-      if (!isSharedExpense(expense) || isPaidFromFund(expense) || !expense.payerId || expense.payerId === "mess_cash") return;
-      const payer = expense.payerId;
-      row(payer).paid = taka(row(payer).paid + amount);
-      Object.entries(splitExpense(expense)).forEach(([id, share]) => {
-        row(id).share = taka(row(id).share + share);
-      });
+      if (isPaidFromFund(expense)) {
+        // Repaid from the fund: the payer paid and got it all back.
+        if (expense.repaidTo) {
+          row(expense.repaidTo).paid = taka(row(expense.repaidTo).paid + amount);
+          row(expense.repaidTo).fromFund = taka(row(expense.repaidTo).fromFund + amount);
+        }
+        return;
+      }
+      if (!expense.payerId || expense.payerId === "mess_cash") return;
+      row(expense.payerId).paid = taka(row(expense.payerId).paid + amount);
+      if (isSplitShared(expense)) {
+        Object.entries(splitExpense(expense)).forEach(([id, share]) => {
+          row(id).share = taka(row(id).share + share);
+        });
+      }
     });
   return Object.fromEntries(
-    Object.entries(nets).map(([id, item]) => [id, { ...item, net: taka(item.paid - item.share) }]),
+    Object.entries(nets).map(([id, item]) => [id, { ...item, net: taka(item.paid - item.fromFund - item.share) }]),
   );
 }
 

@@ -100,11 +100,17 @@ service cloud.firestore {
       allow read: if isActiveMember(resource.data.messId);
       allow create: if isActiveMember(request.resource.data.messId)
         && request.resource.data.createdBy == memberId(request.resource.data.messId);
+      // Members can edit their own pending entries. Their own other expenses and fund money
+      // can be edited even after approval, but the edit goes back to pending for an admin.
       allow update: if isAdmin(resource.data.messId)
         || (isActiveMember(resource.data.messId)
           && resource.data.createdBy == memberId(resource.data.messId)
-          && resource.data.status == "pending"
-          && request.resource.data.status == "pending");
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.messId == resource.data.messId
+          && request.resource.data.status == "pending"
+          && (resource.data.status == "pending"
+            || (resource.data.category in ["shared", "fund"]
+              && request.resource.data.category == resource.data.category)));
       allow delete: if isAdmin(resource.data.messId)
         || (isActiveMember(resource.data.messId)
           && resource.data.createdBy == memberId(resource.data.messId)

@@ -55,7 +55,6 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
   const payers = isAdmin ? activeMembers : activeMembers.filter((person) => person.id === member.id);
   // Shared costs are always split between everyone in this month.
   const participants = activeMembers.map((person) => person.id);
-  const perPerson = participants.length && numericAmount > 0 ? numericAmount / participants.length : 0;
 
   async function submit(event) {
     event.preventDefault();
@@ -116,8 +115,10 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
     try {
       setIsSaving(true);
       if (entry) {
-        await updateRecord(config.collection, entry.id, payload);
-        setMessage("Saved.");
+        // A member changing their own approved entry sends it back to an admin.
+        const needsReview = !isAdmin && entry.status === "approved";
+        await updateRecord(config.collection, entry.id, needsReview ? { ...payload, status: "pending" } : payload);
+        setMessage(needsReview ? "Saved. An admin will approve the change." : "Saved.");
         trackEvent(`${kind}_edited`, { amount: numericAmount });
       } else {
         await addRecord(config.collection, {
@@ -286,19 +287,11 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
               ) : null}
             </div>
           </div>
-          {payerId === "expense_fund" ? (
-            <p className="split-summary">
-              Paid from the basa vara fund. Nobody is charged again.
-              {fundBalance !== null && numericAmount > 0 ? ` Fund after this: ${formatTk(fundBalance - numericAmount + (entry?.payerId === "expense_fund" ? Number(entry.amount || 0) : 0))}` : ""}
-            </p>
-          ) : (
           <p className="split-summary">
-            {perPerson
-              ? `${formatTk(numericAmount)} ÷ ${participants.length} people = ${formatTk(perPerson)} each`
-              : `Split equally between all ${participants.length} people this month`}
-            {payerId !== "mess_cash" && numericAmount > 0 ? ` · ${nameOf(payerId)} gets ${formatTk(numericAmount)} back in their balance` : ""}
+            {payerId === "expense_fund"
+              ? `Paid from the expense fund. Nobody is charged.${fundBalance !== null && numericAmount > 0 ? ` Fund after this: ${formatTk(fundBalance - numericAmount + (entry?.payerId === "expense_fund" ? Number(entry.amount || 0) : 0))}` : ""}`
+              : `${nameOf(payerId)} will be repaid${numericAmount > 0 ? ` ${formatTk(numericAmount)}` : ""} from the expense fund. Nobody else is charged unless the fund is short.`}
           </p>
-          )}
         </>
       ) : null}
 
@@ -335,9 +328,11 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
       </div>
 
       {kind === "merchant" ? <p className="money-form__hint">Paid from mess cash. It lowers mess cash and what the mess still owes the merchant.</p> : null}
-      {kind === "shared" ? <p className="money-form__hint">Separate from meals and meal balances. If a person paid, it’s split equally on the Other expenses page, or repay them from the expense fund.</p> : null}
+      {kind === "shared" ? <p className="money-form__hint">Separate from meals and meal balances. Only if the fund can’t repay it does an admin split it between everyone.</p> : null}
       {kind === "fund" ? <p className="money-form__hint">Extra money from basa vara for mess costs. It is kept apart from meal mess cash and doesn’t change anyone’s balance.</p> : null}
-      {!isAdmin && !entry ? <p className="money-form__hint">An admin will approve this before it counts.</p> : null}
+      {!isAdmin && (!entry || entry.status === "approved") ? (
+        <p className="money-form__hint">{entry ? "Your change goes back to an admin to approve before it counts." : "An admin will approve this before it counts."}</p>
+      ) : null}
       {error ? <div className="meal-form-error">{error}</div> : null}
 
       <button className="primary money-form__submit" disabled={isSaving} type="submit">

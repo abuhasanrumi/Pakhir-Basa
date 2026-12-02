@@ -336,20 +336,35 @@ import { sharedCostNets } from "./calculations";
 
 describe("expense summary per person", () => {
   const ids = ["rumi", "sami", "tamim", "nabil"];
-  it("shows paid, share and balance, ignoring fund-paid costs", () => {
+  const base = { category: "shared", participants: ids, status: "approved" };
+
+  it("a pocket-paid cost isn't split: only the payer is owed, until the fund repays", () => {
+    const nets = sharedCostNets([{ ...base, id: "a", amount: 50, payerId: "rumi" }], ids);
+    expect(nets.rumi).toEqual({ paid: 50, fromFund: 0, share: 0, net: 50 });
+    expect(nets.sami.net).toBe(0);
+  });
+
+  it("repaid from the fund settles the payer", () => {
+    const nets = sharedCostNets([{ ...base, id: "a", amount: 50, payerId: "expense_fund", repaidTo: "rumi" }], ids);
+    expect(nets.rumi).toEqual({ paid: 50, fromFund: 50, share: 0, net: 0 });
+  });
+
+  it("split between everyone only when chosen", () => {
+    const nets = sharedCostNets([{ ...base, id: "a", amount: 400, payerId: "rumi", splitShared: true }], ids);
+    expect(nets.rumi.net).toBe(300);
+    expect(nets.sami.net).toBe(-100);
+    expect(nets.nabil.net).toBe(-100);
+  });
+
+  it("ignores pending and costs paid straight from the fund", () => {
     const nets = sharedCostNets(
       [
-        { id: "a", category: "shared", amount: 400, payerId: "rumi", participants: ids, status: "approved" },
-        { id: "b", category: "shared", amount: 200, payerId: "sami", participants: ids, status: "approved" },
-        { id: "c", category: "shared", amount: 999, payerId: "expense_fund", participants: ids, status: "approved" },
-        { id: "d", category: "shared", amount: 80, payerId: "tamim", participants: ids, status: "pending" },
+        { ...base, id: "a", amount: 80, payerId: "tamim", status: "pending" },
+        { ...base, id: "b", amount: 999, payerId: "expense_fund" },
       ],
       ids,
     );
-    expect(nets.rumi).toEqual({ paid: 400, share: 150, net: 250 });
-    expect(nets.sami.net).toBe(50);
-    expect(nets.tamim.net).toBe(-150);
-    expect(nets.nabil.net).toBe(-150);
+    expect(Object.values(nets).every((item) => item.net === 0)).toBe(true);
   });
 });
 

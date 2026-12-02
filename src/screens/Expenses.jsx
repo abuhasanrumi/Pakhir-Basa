@@ -1,4 +1,4 @@
-import { Check, Clock, History, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Undo2, Users, Wallet } from "lucide-react";
+import { Check, Clock, History, Hourglass, Pencil, PiggyBank, Plus, Receipt, Search, Split, Trash2, Undo2, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { trackEvent } from "../analytics";
 import { ConfirmModal } from "../components/ConfirmModal.jsx";
@@ -6,7 +6,7 @@ import { MONEY_KINDS, MoneyForm, moneyKindOf } from "../components/MoneyForm.jsx
 import { Sheet } from "../components/Sheet.jsx";
 import { deleteRecord, updateRecord } from "../firebase";
 import { logActivity } from "../lib/activity";
-import { EXPENSE_FUND, isFundTopUp, isPaidFromFund, isSharedExpense, sharedCostNets, taka } from "../lib/calculations";
+import { EXPENSE_FUND, isFundTopUp, isPaidFromFund, isSharedExpense, isSplitShared, isWaitingForFund, sharedCostNets, taka } from "../lib/calculations";
 import { addDays, formatDisplayDate, formatTk, today } from "../lib/format";
 
 function dayLabel(date) {
@@ -41,14 +41,18 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
   const approved = items.filter((item) => item.status === "approved" && isSharedExpense(item));
   const pending = items.filter((item) => item.status === "pending");
   const total = taka(approved.reduce((sum, item) => sum + Number(item.amount || 0), 0));
-  const charged = taka(approved.filter((item) => !isPaidFromFund(item) && item.payerId && item.payerId !== "mess_cash").reduce((sum, item) => sum + Number(item.amount || 0), 0));
-  const each = headCount ? taka(charged / headCount) : 0;
+  const waiting = approved.filter(isWaitingForFund);
+  const waitingTotal = taka(waiting.reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const fundAdded = taka(expenses.filter((item) => item.status === "approved" && isFundTopUp(item) && item.cycleId === currentCycle.id).reduce((sum, item) => sum + Number(item.amount || 0), 0));
-  const shareOf = (item) => (isPaidFromFund(item) || !headCount ? 0 : Number(item.amount || 0) / headCount);
-  // What each person paid from their own pocket for shared costs, their share, and the difference.
+  const splitCount = (item) => item.participants?.length || headCount;
+  const shareOf = (item) => (isSplitShared(item) && splitCount(item) ? Number(item.amount || 0) / splitCount(item) : 0);
+  // What each person paid from their own pocket, what the fund gave back, any split share, and what's left.
   const memberKey = activeMembers.map((person) => person.id).join(",");
   const nets = useMemo(() => sharedCostNets(expenses, memberKey ? memberKey.split(",") : []), [expenses, memberKey]);
-  const summaryRows = activeMembers.map((person) => ({ id: person.id, name: person.name, ...(nets[person.id] || { paid: 0, share: 0, net: 0 }) }));
+  // Only people something happened to: a cost you paid shows just you until it's repaid or split.
+  const summaryRows = activeMembers
+    .map((person) => ({ id: person.id, name: person.name, ...(nets[person.id] || { paid: 0, fromFund: 0, share: 0, net: 0 }) }))
+    .filter((row) => row.paid || row.share);
   const myNet = nets[member.id]?.net || 0;
 
   const search = query.trim().toLowerCase();
@@ -60,15 +64,37 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
     return acc;
   }, []);
 
-  // Same rule for editing and deleting: admins always, members only their own pending entries.
+  // Admins can change anything. Members can edit their own entries any time (an approved one goes
+  // back to pending), except costs already repaid or split, which are settled.
   function canEdit(item) {
+    if (isAdmin) return true;
+    if (item.createdBy !== member.id) return false;
+    return item.status === "pending" || (!item.repaidTo && !isSplitShared(item));
+  }
+
+  function canDelete(item) {
     if (isAdmin) return true;
     return item.createdBy === member.id && item.status === "pending";
   }
 
-  // Someone paid from their own pocket; the expense fund now pays them back.
-  // The cost becomes fund-paid, so the payer isn't credited and nobody is charged a share.
-  const repayable = approved.filter((item) => item.payerId && item.payerId !== EXPENSE_FUND && item.payerId !== "mess_cash");
+  // Someone paid from their own pocket; the expense fund pays them back. Only when the fund
+  // can't cover it does the admin split it between everyone instead.
+  const repayable = waiting;
+
+  async function splitBetweenEveryone(item) {
+    await updateRecord("expenses", item.id, { splitShared: true, splitOn: today() });
+    trackEvent("expense_split_between_everyone", { amount: Number(item.amount || 0) });
+    logActivity({ cycleId: currentCycle.id, kind: "money", member, messId: currentCycle.messId, summary: `Split ${item.title || "an expense"} ${formatTk(item.amount)} paid by ${nameOf(item.payerId)} between everyone (fund was short)` });
+    setMessage(`${item.title || "Expense"} split between everyone. ${nameOf(item.payerId)} gets it back from them.`);
+    setSheet(null);
+  }
+
+  async function undoSplit(item) {
+    await updateRecord("expenses", item.id, { splitShared: false, splitOn: "" });
+    logActivity({ cycleId: currentCycle.id, kind: "money", member, messId: currentCycle.messId, summary: `Undid the split for ${item.title || "an expense"}` });
+    setMessage("Split undone. It’s waiting for the fund again.");
+    setSheet(null);
+  }
 
   async function repayFromFund(item) {
     await updateRecord("expenses", item.id, { payerId: EXPENSE_FUND, repaidTo: item.payerId, repaidOn: today() });
@@ -102,7 +128,15 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
           <span className="expense-row__text">
             <strong>{isFund ? item.title || "Basa vara extra" : item.title || "Expense"}</strong>
             <small>
-              {isFund ? "Added to expense fund" : isPaidFromFund(item) ? (item.repaidTo ? `${nameOf(item.repaidTo)} paid · repaid from fund` : "Paid from expense fund") : `${nameOf(item.payerId)} paid${headCount ? ` · ${formatTk(shareOf(item))} each` : ""}`}
+              {isFund
+                ? "Added to expense fund"
+                : isPaidFromFund(item)
+                  ? item.repaidTo
+                    ? `${nameOf(item.repaidTo)} paid · repaid from fund`
+                    : "Paid from expense fund"
+                  : isSplitShared(item)
+                    ? `${nameOf(item.payerId)} paid · split ${formatTk(shareOf(item))} each`
+                    : `${nameOf(item.payerId)} paid · waiting for fund`}
               {item.status === "pending" ? (
                 <em>
                   <Clock size={11} /> pending
@@ -120,16 +154,18 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
             <Check size={16} /> Approve
           </button>
         ) : null}
-        {!withApprove && canEdit(item) ? (
+        {!withApprove && (canEdit(item) || canDelete(item)) ? (
           <span className="expense-row__actions">
             {canEdit(item) ? (
               <button aria-label={`Edit ${item.title || "expense"}`} className="expense-row__icon-btn" type="button" onClick={() => setSheet({ mode: "edit", kind: moneyKindOf(item), item })}>
                 <Pencil size={16} />
               </button>
             ) : null}
-            <button aria-label={`Delete ${item.title || "expense"}`} className="expense-row__icon-btn is-danger" type="button" onClick={() => setDeleteTarget(item)}>
-              <Trash2 size={16} />
-            </button>
+            {canDelete(item) ? (
+              <button aria-label={`Delete ${item.title || "expense"}`} className="expense-row__icon-btn is-danger" type="button" onClick={() => setDeleteTarget(item)}>
+                <Trash2 size={16} />
+              </button>
+            ) : null}
           </span>
         ) : null}
       </div>
@@ -155,10 +191,10 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
             <span>Spent</span>
             <strong>{formatTk(total)}</strong>
           </div>
-          <div>
-            <Users size={16} />
-            <span>Each pays</span>
-            <strong>{formatTk(each)}</strong>
+          <div className={waitingTotal > fundBalance ? "is-warn" : ""}>
+            <Hourglass size={16} />
+            <span>To repay</span>
+            <strong>{formatTk(waitingTotal)}</strong>
           </div>
           <div className={myNet > 0 ? "is-credit" : myNet < 0 ? "is-debit" : ""}>
             <Wallet size={16} />
@@ -195,42 +231,50 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
               <PiggyBank size={18} /> Pay back from fund
             </h3>
             <p>
-              These were paid from someone’s pocket. Repay them from the expense fund ({formatTk(fundBalance)} left) and nobody is charged a share.
+              Paid from someone’s pocket. Repay them from the expense fund ({formatTk(fundBalance)} left). If the fund doesn’t have enough, split it between everyone instead.
             </p>
           </div>
-          {repayable.map((item) => (
-            <div className="repay-row" key={item.id}>
-              <span className="repay-row__text">
-                <strong>{item.title || "Expense"}</strong>
-                <small>
-                  {nameOf(item.payerId)} paid · {formatDisplayDate(item.date)}
-                </small>
-              </span>
-              <b>{formatTk(item.amount)}</b>
-              <button className="secondary repay-row__button" type="button" onClick={() => repayFromFund(item)}>
-                Repay {nameOf(item.payerId)}
-              </button>
-            </div>
-          ))}
-          {repayable.reduce((sum, item) => sum + Number(item.amount || 0), 0) > fundBalance ? (
-            <p className="repay-panel__warn">The fund doesn’t have enough to repay all of these.</p>
-          ) : null}
+          {repayable.map((item) => {
+            const fundCanPay = fundBalance >= Number(item.amount || 0);
+            return (
+              <div className="repay-row" key={item.id}>
+                <span className="repay-row__text">
+                  <strong>{item.title || "Expense"}</strong>
+                  <small>
+                    {nameOf(item.payerId)} paid · {formatDisplayDate(item.date)}
+                    {fundCanPay ? "" : " · fund is short"}
+                  </small>
+                </span>
+                <b>{formatTk(item.amount)}</b>
+                {fundCanPay ? (
+                  <button className="secondary repay-row__button" type="button" onClick={() => repayFromFund(item)}>
+                    Repay {nameOf(item.payerId)}
+                  </button>
+                ) : (
+                  <button className="secondary repay-row__button" type="button" onClick={() => splitBetweenEveryone(item)}>
+                    <Split size={15} /> Split between everyone
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </section>
       ) : null}
 
       <section className="panel member-summary">
         <div className="section-heading member-summary__heading">
           <div>
-            <span className="eyebrow">Everyone’s share</span>
+            <span className="eyebrow">Who’s owed</span>
             <h2>Expense summary</h2>
-            <p>What each person paid for shared costs, their share, and the balance.</p>
+            <p>What each person paid from their pocket, what the fund gave back, any split share, and what’s left.</p>
           </div>
           <div className="summary-note">
-            <span>{headCount} people</span>
-            <span>{formatTk(charged)} split</span>
+            <span>{formatTk(waitingTotal)} to repay</span>
           </div>
         </div>
 
+        {summaryRows.length ? (
+          <>
         <ul className="balance-list" aria-label="Expense balance for each person">
           {summaryRows.map((row) => (
             <li className="balance-row" key={row.id}>
@@ -238,7 +282,9 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
               <div className="balance-row__who">
                 <strong>{row.name}</strong>
                 <span>
-                  paid {formatTk(row.paid)} · share {formatTk(row.share)}
+                  paid {formatTk(row.paid)}
+                  {row.fromFund ? ` · from fund ${formatTk(row.fromFund)}` : ""}
+                  {row.share ? ` · share ${formatTk(row.share)}` : ""}
                 </span>
               </div>
               <div className={row.net >= 0 ? "balance-row__amount is-credit" : "balance-row__amount is-due"}>
@@ -255,7 +301,8 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
               <tr>
                 <th>Member</th>
                 <th>Paid</th>
-                <th>Share</th>
+                <th>From fund</th>
+                <th>Split share</th>
                 <th>Balance</th>
               </tr>
             </thead>
@@ -269,6 +316,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
                     </div>
                   </td>
                   <td>{formatTk(row.paid)}</td>
+                  <td>{formatTk(row.fromFund)}</td>
                   <td>{formatTk(row.share)}</td>
                   <td className={row.net >= 0 ? "positive" : "negative"}>{formatTk(row.net)}</td>
                 </tr>
@@ -276,6 +324,10 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
             </tbody>
           </table>
         </div>
+          </>
+        ) : (
+          <p className="settle-up__done">Nobody is owed anything for other expenses.</p>
+        )}
       </section>
 
       <section className="panel expenses-list">
@@ -331,7 +383,13 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
                   ) : null}
                   <div>
                     <dt>Each person pays</dt>
-                    <dd>{isPaidFromFund(open) ? "Nothing, the fund paid" : `${formatTk(shareOf(open))} × ${headCount}`}</dd>
+                    <dd>
+                      {isPaidFromFund(open)
+                        ? "Nothing, the fund paid"
+                        : isSplitShared(open)
+                          ? `${formatTk(shareOf(open))} × ${splitCount(open)} (split)`
+                          : `Nothing. Waiting for the fund to repay ${nameOf(open.payerId)}`}
+                    </dd>
                   </div>
                 </>
               )}
@@ -345,9 +403,20 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
               </div>
             </dl>
             <div className="entry-detail__actions">
-              {isAdmin && open.status === "approved" && repayable.some((item) => item.id === open.id) ? (
-                <button className="primary" type="button" onClick={() => repayFromFund(open)}>
-                  <PiggyBank size={18} /> Repay {nameOf(open.payerId)} from fund
+              {isAdmin && repayable.some((item) => item.id === open.id) ? (
+                fundBalance >= Number(open.amount || 0) ? (
+                  <button className="primary" type="button" onClick={() => repayFromFund(open)}>
+                    <PiggyBank size={18} /> Repay {nameOf(open.payerId)} from fund
+                  </button>
+                ) : (
+                  <button className="primary" type="button" onClick={() => splitBetweenEveryone(open)}>
+                    <Split size={18} /> Fund is short: split between everyone
+                  </button>
+                )
+              ) : null}
+              {isAdmin && isSplitShared(open) ? (
+                <button className="secondary" type="button" onClick={() => undoSplit(open)}>
+                  <Undo2 size={18} /> Undo split
                 </button>
               ) : null}
               {isAdmin && open.repaidTo ? (
@@ -365,13 +434,15 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
                   <Pencil size={18} /> Edit
                 </button>
               ) : null}
-              {canEdit(open) ? (
+              {canDelete(open) ? (
                 <button className="danger-outline" type="button" onClick={() => setDeleteTarget(open)}>
                   <Trash2 size={18} /> Delete
                 </button>
               ) : null}
             </div>
-            {!canEdit(open) ? <p className="money-form__hint">Only an admin can change this.</p> : null}
+            {!canEdit(open) ? (
+              <p className="money-form__hint">{open.repaidTo || isSplitShared(open) ? "This is settled, so only an admin can change it." : "Only an admin can change this."}</p>
+            ) : null}
           </div>
         </Sheet>
       ) : null}
