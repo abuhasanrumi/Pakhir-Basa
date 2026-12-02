@@ -11,6 +11,7 @@ export function collectionCacheName(collectionName, options = {}) {
     options.cycleId || "all",
     options.orderBy || "none",
     options.orderDirection || "asc",
+    ...Object.entries(options.equals || {}).map(([field, value]) => `${field}=${value}`),
   ].join(":");
 }
 
@@ -37,6 +38,7 @@ export function useCollection(collectionName, options = {}) {
     const clauses = [];
     if (options.messId) clauses.push(where("messId", "==", options.messId));
     if (options.cycleId) clauses.push(where("cycleId", "==", options.cycleId));
+    Object.entries(options.equals || {}).forEach(([field, value]) => clauses.push(where(field, "==", value)));
     if (options.orderBy && !options.cycleId && !options.messId) clauses.push(orderBy(options.orderBy, options.orderDirection || "asc"));
     const q = clauses.length ? query(collection(db, collectionName), ...clauses) : collection(db, collectionName);
 

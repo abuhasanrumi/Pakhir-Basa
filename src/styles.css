@@ -8670,3 +8670,137 @@ button.pending-banner > div {
   font-weight: 600;
   margin: 4px 0 0;
 }
+
+/* Expense fund history */
+.fund-history-link {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 99px;
+  color: #ffffff;
+  cursor: pointer;
+  display: inline-flex;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 6px 12px;
+}
+
+.fund-history-link:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.fund-history {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fund-history__totals {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fund-history__totals div {
+  background: var(--background);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+}
+
+.fund-history__totals span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.fund-history__totals strong {
+  font-size: 1.05rem;
+}
+
+.fund-history .is-credit {
+  color: #047857;
+}
+
+.fund-history__month h4 {
+  color: var(--text-light);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  margin: 0 0 2px;
+  text-transform: uppercase;
+}
+
+.fund-history__row {
+  align-items: center;
+  border-bottom: 1px solid var(--panel-border);
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.fund-history__month .fund-history__row:last-child {
+  border-bottom: 0;
+}
+
+.fund-history__icon {
+  align-items: center;
+  background: rgba(14, 116, 144, 0.1);
+  border-radius: 10px;
+  color: #0e7490;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+}
+
+.fund-history__row.is-in .fund-history__icon {
+  background: var(--success-bg);
+  color: #047857;
+}
+
+.fund-history__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fund-history__text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fund-history__text small {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.fund-history__text em {
+  align-items: center;
+  color: #b45309;
+  display: inline-flex;
+  font-style: normal;
+  font-weight: 700;
+  gap: 3px;
+  margin-left: 6px;
+}
+
+.fund-history__amount {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  text-align: right;
+}
+
+.fund-history__amount small {
+  color: var(--text-light);
+  font-size: 0.75rem;
+}

@@ -1,4 +1,4 @@
-import { HandCoins, Mic, Moon, PiggyBank, Receipt, ShoppingBasket, Store, Sun } from "lucide-react";
+import { HandCoins, Mic, Moon, ShoppingBasket, Store, Sun } from "lucide-react";
 import { aiEnabled } from "../lib/ai";
 import { MONEY_KINDS, MoneyForm } from "./MoneyForm.jsx";
 import { Sheet } from "./Sheet.jsx";
@@ -14,8 +14,6 @@ export function QuickAddSheet({ initial = null, isCalculatedMonth, onClose, onOp
       ? { id: "bazaar", label: "Bazaar", hint: "Shopping from mess cash", icon: ShoppingBasket, onPick: () => onStepChange("bazaar") }
       : null,
     { id: "merchant", label: "Paid to merchant", hint: "Meal bill paid from mess cash", icon: Store, onPick: () => onStepChange("merchant") },
-    { id: "shared", label: "Expense", hint: "Coil, gas, cleaning… split between everyone", icon: Receipt, onPick: () => onStepChange("shared") },
-    { id: "fund", label: "Expense fund", hint: "Extra basa vara money for mess costs", icon: PiggyBank, onPick: () => onStepChange("fund") },
   ].filter(Boolean);
 
   if (step) {

@@ -1,4 +1,4 @@
-import { Check, Clock, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Undo2, Users, Wallet } from "lucide-react";
+import { Check, Clock, History, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Undo2, Users, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { trackEvent } from "../analytics";
 import { ConfirmModal } from "../components/ConfirmModal.jsx";
@@ -6,7 +6,7 @@ import { MONEY_KINDS, MoneyForm, moneyKindOf } from "../components/MoneyForm.jsx
 import { Sheet } from "../components/Sheet.jsx";
 import { deleteRecord, updateRecord } from "../firebase";
 import { logActivity } from "../lib/activity";
-import { EXPENSE_FUND, expenseFundBalance, isFundTopUp, isPaidFromFund, isSharedExpense, sharedCostNets, taka } from "../lib/calculations";
+import { EXPENSE_FUND, isFundTopUp, isPaidFromFund, isSharedExpense, sharedCostNets, taka } from "../lib/calculations";
 import { addDays, formatDisplayDate, formatTk, today } from "../lib/format";
 
 function dayLabel(date) {
@@ -21,9 +21,10 @@ function createdSeconds(item) {
 
 // Mess expenses (coil, gas, cleaning…) and the expense fund (extra money from basa vara).
 // Pocket-paid costs are split equally between everyone in the month; fund-paid ones are not.
-export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, member, setMessage }) {
+export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 0, fundEntries = [], isAdmin, member, setMessage }) {
   const [sheet, setSheet] = useState(null); // { mode: "add" | "view" | "edit", kind, item }
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [showFundHistory, setShowFundHistory] = useState(false);
   const [query, setQuery] = useState("");
   const nameOf = (id) => (id === "mess_cash" ? "Mess cash" : id === EXPENSE_FUND ? "Expense fund" : activeMembers.find((person) => person.id === id)?.name || "Former member");
   const headCount = activeMembers.length;
@@ -42,7 +43,6 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
   const total = taka(approved.reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const charged = taka(approved.filter((item) => !isPaidFromFund(item) && item.payerId && item.payerId !== "mess_cash").reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const each = headCount ? taka(charged / headCount) : 0;
-  const fundBalance = expenseFundBalance(expenses);
   const fundAdded = taka(expenses.filter((item) => item.status === "approved" && isFundTopUp(item)).reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const shareOf = (item) => (isPaidFromFund(item) || !headCount ? 0 : Number(item.amount || 0) / headCount);
   // What each person paid from their own pocket for shared costs, their share, and the difference.
@@ -144,7 +144,10 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
         <div className="money-hero__cash">
           <span>Expense fund</span>
           <strong className={fundBalance < 0 ? "is-debit" : ""}>{formatTk(fundBalance)}</strong>
-          <small>{fundAdded ? `${formatTk(fundAdded)} from basa vara this month` : "Extra money from basa vara"}</small>
+          <small>{fundAdded ? `Carries over every month · ${formatTk(fundAdded)} added this month` : "Carries over every month"}</small>
+          <button className="fund-history-link" type="button" onClick={() => setShowFundHistory(true)}>
+            <History size={14} /> Fund history
+          </button>
         </div>
         <div className="money-hero__stats">
           <div>
@@ -171,7 +174,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
             <Plus size={18} /> Add expense
           </button>
           <button className="secondary" type="button" onClick={() => setSheet({ mode: "add", kind: "fund" })}>
-            <PiggyBank size={18} /> Add to fund
+            <PiggyBank size={18} /> Add expense fund
           </button>
         </div>
       </section>
@@ -389,6 +392,8 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
         </Sheet>
       ) : null}
 
+      {showFundHistory ? <FundHistory entries={fundEntries} nameOf={nameOf} onClose={() => setShowFundHistory(false)} /> : null}
+
       <ConfirmModal
         confirmLabel="Delete"
         message={deleteTarget ? `${isFundTopUp(deleteTarget) ? "Fund money" : deleteTarget.title || "Expense"} · ${formatTk(deleteTarget.amount)} on ${formatDisplayDate(deleteTarget.date)} will be removed for good.` : ""}
@@ -405,5 +410,97 @@ export function Expenses({ activeMembers, currentCycle, expenses, isAdmin, membe
         title="Delete this expense?"
       />
     </div>
+  );
+}
+
+// Every movement of the expense fund across all months, newest first, with the balance after each.
+function FundHistory({ entries, nameOf, onClose }) {
+  // A repaid expense left the fund on the day it was repaid, not the day it was bought.
+  const movedOn = (item) => item.repaidOn || item.date || "";
+  const rows = useMemo(() => {
+    const sorted = [...entries].sort(
+      (left, right) => String(movedOn(left)).localeCompare(String(movedOn(right))) || createdSeconds(left) - createdSeconds(right),
+    );
+    let balance = 0;
+    const withBalance = sorted.map((item) => {
+      const amount = Number(item.amount || 0);
+      const change = isFundTopUp(item) ? amount : -amount;
+      if (item.status === "approved") balance = taka(balance + change);
+      return { item, change, balance };
+    });
+    return withBalance.reverse();
+  }, [entries]);
+
+  const months = rows.reduce((acc, row) => {
+    const key = String(movedOn(row.item)).slice(0, 7);
+    const last = acc[acc.length - 1];
+    if (last && last.key === key) last.rows.push(row);
+    else acc.push({ key, rows: [row] });
+    return acc;
+  }, []);
+  const totalIn = taka(rows.filter((row) => row.item.status === "approved" && row.change > 0).reduce((sum, row) => sum + row.change, 0));
+  const totalOut = taka(rows.filter((row) => row.item.status === "approved" && row.change < 0).reduce((sum, row) => sum - row.change, 0));
+
+  return (
+    <Sheet title="Expense fund history" onClose={onClose}>
+      <div className="fund-history">
+        <div className="fund-history__totals">
+          <div>
+            <span>Added</span>
+            <strong className="is-credit">+{formatTk(totalIn)}</strong>
+          </div>
+          <div>
+            <span>Spent</span>
+            <strong>−{formatTk(totalOut)}</strong>
+          </div>
+          <div>
+            <span>Left</span>
+            <strong>{formatTk(taka(totalIn - totalOut))}</strong>
+          </div>
+        </div>
+
+        {months.length ? (
+          months.map((month) => (
+            <div className="fund-history__month" key={month.key}>
+              <h4>{month.key ? new Date(`${month.key}-01T00:00:00`).toLocaleString("en", { month: "long", year: "numeric" }) : "No date"}</h4>
+              {month.rows.map(({ item, change, balance }) => {
+                const isIn = change > 0;
+                const title = isIn ? item.title || "Basa vara extra" : item.title || "Expense";
+                const detail = isIn
+                  ? `Added to fund${item.createdByName ? ` by ${item.createdByName}` : ""}`
+                  : item.repaidTo
+                    ? `${nameOf(item.repaidTo)} paid on ${formatDisplayDate(item.date)}, repaid from fund`
+                    : `Paid from fund${item.createdByName ? ` · added by ${item.createdByName}` : ""}`;
+                return (
+                  <div className={isIn ? "fund-history__row is-in" : "fund-history__row"} key={item.id}>
+                    <span className="fund-history__icon">{isIn ? <PiggyBank size={16} /> : <Receipt size={16} />}</span>
+                    <span className="fund-history__text">
+                      <strong>{title}</strong>
+                      <small>
+                        {formatDisplayDate(movedOn(item))} · {detail}
+                        {item.status === "pending" ? (
+                          <em>
+                            <Clock size={11} /> pending
+                          </em>
+                        ) : null}
+                      </small>
+                    </span>
+                    <span className="fund-history__amount">
+                      <b className={isIn ? "is-credit" : ""}>
+                        {isIn ? "+" : "−"}
+                        {formatTk(Math.abs(change))}
+                      </b>
+                      <small>{item.status === "approved" ? `${formatTk(balance)} left` : "not counted yet"}</small>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ))
+        ) : (
+          <p className="empty">No fund money yet. Tap Add expense fund when the extra basa vara money comes in.</p>
+        )}
+      </div>
+    </Sheet>
   );
 }

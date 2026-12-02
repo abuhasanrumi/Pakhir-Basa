@@ -11,7 +11,7 @@ export const MONEY_KINDS = {
   merchant: { title: "Paid to merchant", editTitle: "Edit merchant payment", collection: "expenses", chips: [500, 1000, 2000] },
   bazaar: { title: "Add bazaar", editTitle: "Edit bazaar", collection: "expenses", chips: [200, 500, 1000] },
   shared: { title: "Add expense", editTitle: "Edit expense", collection: "expenses", chips: [50, 100, 200, 500] },
-  fund: { title: "Add to expense fund", editTitle: "Edit fund money", collection: "expenses", chips: [500, 1000, 1500, 2000] },
+  fund: { title: "Add expense fund", editTitle: "Edit expense fund", collection: "expenses", chips: [500, 1000, 1500, 2000] },
 };
 
 const FUND_SOURCES = ["Basa vara extra"];
