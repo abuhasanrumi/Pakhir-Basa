@@ -19,7 +19,7 @@ function createdSeconds(item) {
   return Number(item.createdAt?.seconds || 0);
 }
 
-// Mess expenses (coil, gas, cleaning…) and the expense fund (extra money from basa vara).
+// Mess expenses (coil, gas, cleaning…) and the expense fund (extra money from basa vara), from every month.
 // Pocket-paid costs are split equally between everyone in the month; fund-paid ones are not.
 export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 0, fundEntries = [], isAdmin, member, setMessage }) {
   const [sheet, setSheet] = useState(null); // { mode: "add" | "view" | "edit", kind, item }
@@ -43,7 +43,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
   const total = taka(approved.reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const charged = taka(approved.filter((item) => !isPaidFromFund(item) && item.payerId && item.payerId !== "mess_cash").reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const each = headCount ? taka(charged / headCount) : 0;
-  const fundAdded = taka(expenses.filter((item) => item.status === "approved" && isFundTopUp(item)).reduce((sum, item) => sum + Number(item.amount || 0), 0));
+  const fundAdded = taka(expenses.filter((item) => item.status === "approved" && isFundTopUp(item) && item.cycleId === currentCycle.id).reduce((sum, item) => sum + Number(item.amount || 0), 0));
   const shareOf = (item) => (isPaidFromFund(item) || !headCount ? 0 : Number(item.amount || 0) / headCount);
   // What each person paid from their own pocket for shared costs, their share, and the difference.
   const memberKey = activeMembers.map((person) => person.id).join(",");

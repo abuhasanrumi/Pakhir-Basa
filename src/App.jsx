@@ -168,9 +168,9 @@ export function App() {
   const { rows: deposits, serverSynced: depositsSynced } = useCollection("deposits", { cycleId: currentCycle?.id, messId, orderBy: "date", retryToken, skip: !currentCycle || !messId });
   const { rows: settingsRows, serverSynced: settingsSynced } = useCollection("settings", { messId, retryToken, skip: !member || !messId });
   const { rows: plans } = useCollection("mealPlans", { messId, retryToken, skip: !member || !messId });
-  // The expense fund runs across months, so read its money in and out from every month.
+  // Other expenses and the expense fund are separate from meal months, so read them from every month.
   const { rows: fundTopUps } = useCollection("expenses", { equals: { category: "fund" }, messId, retryToken, skip: !member || !messId });
-  const { rows: fundSpending } = useCollection("expenses", { equals: { category: "shared", payerId: "expense_fund" }, messId, retryToken, skip: !member || !messId });
+  const { rows: sharedExpenses } = useCollection("expenses", { equals: { category: "shared" }, messId, retryToken, skip: !member || !messId });
   const { rows: activity } = useCollection("activity", { cycleId: currentCycle?.id, messId, retryToken, skip: !currentCycle || !messId });
   const settingsDoc = settingsRows[0] || {};
   const settings = {
@@ -184,8 +184,13 @@ export function App() {
   const cycleMemberIds = currentCycle?.memberIds || [];
   const activeMembers = householdActiveMembers.filter((item) => cycleMemberIds.includes(item.id));
   const activeMemberKey = activeMembers.map((item) => item.id).join(",");
-  const fundEntries = useMemo(() => [...fundTopUps, ...fundSpending], [fundTopUps, fundSpending]);
+  const fundEntries = useMemo(() => [...fundTopUps, ...sharedExpenses.filter((item) => item.payerId === "expense_fund")], [fundTopUps, sharedExpenses]);
   const fundBalance = useMemo(() => expenseFundBalance(fundEntries), [fundEntries]);
+  // Each other expense is split between the people it was saved with (everyone in that month).
+  const otherExpenses = useMemo(
+    () => [...sharedExpenses.map((item) => (item.participants?.length ? item : { ...item, participants: activeMemberKey ? activeMemberKey.split(",") : [] })), ...fundTopUps],
+    [sharedExpenses, fundTopUps, activeMemberKey],
+  );
   const expenses = useMemo(() => splitSharedBetween(expenseRows, activeMemberKey ? activeMemberKey.split(",") : []), [expenseRows, activeMemberKey]);
   const isCalculatedMonth = getMealRateMode(settings) === "calculated";
   const baseServerSynced = membersSynced && cyclesSynced && settingsSynced;
@@ -604,7 +609,7 @@ export function App() {
           />
         ) : null}
         {activeView === "expenses" ? (
-          <Expenses activeMembers={activeMembers} currentCycle={currentCycle} expenses={expenses} fundBalance={fundBalance} fundEntries={fundEntries} isAdmin={isAdmin} member={member} setMessage={setMessage} />
+          <Expenses activeMembers={activeMembers} currentCycle={currentCycle} expenses={otherExpenses} fundBalance={fundBalance} fundEntries={fundEntries} isAdmin={isAdmin} member={member} setMessage={setMessage} />
         ) : null}
         {activeView === "members" && isAdmin ? <Members currentCycle={currentCycle} currentMess={currentMess} ledger={ledger} member={member} members={members} setCurrentCycle={setCurrentCycle} setMessage={setMessage} /> : null}
         {activeView === "activity" ? <Activity entries={activity} /> : null}

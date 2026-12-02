@@ -335,7 +335,7 @@ export function MoneyForm({ activeMembers, currentCycle, dueToMerchant = 0, entr
       </div>
 
       {kind === "merchant" ? <p className="money-form__hint">Paid from mess cash. It lowers mess cash and what the mess still owes the merchant.</p> : null}
-      {kind === "shared" ? <p className="money-form__hint">Not part of the meal rate. If a person paid, everyone in this month pays an equal share from their balance.</p> : null}
+      {kind === "shared" ? <p className="money-form__hint">Separate from meals and meal balances. If a person paid, it’s split equally on the Other expenses page, or repay them from the expense fund.</p> : null}
       {kind === "fund" ? <p className="money-form__hint">Extra money from basa vara for mess costs. It is kept apart from meal mess cash and doesn’t change anyone’s balance.</p> : null}
       {!isAdmin && !entry ? <p className="money-form__hint">An admin will approve this before it counts.</p> : null}
       {error ? <div className="meal-form-error">{error}</div> : null}

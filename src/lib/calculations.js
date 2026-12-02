@@ -139,10 +139,16 @@ export function sharedCostNets(expenses = [], memberIds = []) {
   );
 }
 
-// The expenses that affect people's balances this month.
+// Other expenses (coil, gas…) and the expense fund are kept apart from the meal month:
+// they never change meal balances and aren't part of a month's report.
+export function isOtherExpense(expense) {
+  return isSharedExpense(expense) || isFundTopUp(expense);
+}
+
+// The expenses that affect people's meal balances this month. In fixed-rate months that's none
+// (merchant payments come out of mess cash); in bazaar months it's bazaar/utility costs.
 export function expensesForLedger(expenses = [], isCalculatedMonth = false) {
-  const charged = expenses.filter((expense) => !isFundTopUp(expense) && !isPaidFromFund(expense));
-  return isCalculatedMonth ? charged : charged.filter(isSharedExpense);
+  return isCalculatedMonth ? expenses.filter((expense) => !isOtherExpense(expense)) : [];
 }
 
 export function calculateLedger({ 
@@ -222,19 +228,11 @@ export function calculateLedger({
   expenses
     .filter((expense) => expense.status === "approved")
     .forEach((expense) => {
-      const amount = taka(expense.amount);
       const isMealRateExpense = getMealRateMode(settings) === "calculated" && ["bazaar", "meal"].includes(expense.category);
       
       if (isMealRateExpense) return;
-      // Basa vara fund money: already paid through rent, so it never touches balances.
-      if (isFundTopUp(expense) || isPaidFromFund(expense)) return;
-
-
-      // Someone paid a shared cost from their own pocket: credit them the full amount.
-      if (isSharedExpense(expense) && expense.payerId && expense.payerId !== "mess_cash") {
-        const payer = ensure(expense.payerId);
-        if (payer) payer.paidForMess = taka(payer.paidForMess + amount);
-      }
+      // Other expenses and the expense fund are settled on their own page, not in meal balances.
+      if (isOtherExpense(expense)) return;
 
       // Debit all participants for their share of the expense
       const shares = splitExpense(expense);
@@ -262,10 +260,11 @@ export function buildCycleSnapshot({
   deposits = [], 
   settings = {} 
 }) {
-  const ledger = calculateLedger({ members, mealEntries, expenses: expenses.filter((expense) => !isFundTopUp(expense) && !isPaidFromFund(expense)), deposits, settings });
+  const ledger = calculateLedger({ members, mealEntries, expenses: expenses.filter((expense) => !isOtherExpense(expense)), deposits, settings });
   
   const approvedMeals = mealEntries.filter((m) => m.status === "approved");
-  const approvedExpenses = expenses.filter((expense) => expense.status === "approved" && !isFundTopUp(expense));
+  // Other expenses and the expense fund are separate from the month, so they aren't in its report.
+  const approvedExpenses = expenses.filter((expense) => expense.status === "approved" && !isOtherExpense(expense));
   const approvedDeposits = deposits.filter((deposit) => deposit.status === "approved");
   const calculatedRate = getCalculatedMealRate({ mealEntries, expenses, settings });
   const mealTotal = approvedMeals.reduce((sum, entry) => {
@@ -279,7 +278,6 @@ export function buildCycleSnapshot({
       expenses: taka(
         approvedExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0),
       ),
-      expenseFund: expenseFundBalance(expenses),
       deposits: taka(approvedDeposits.reduce((sum, deposit) => sum + Number(deposit.amount || 0), 0)),
       mealRateMode: getMealRateMode(settings),
       calculatedMealRate: calculatedRate,

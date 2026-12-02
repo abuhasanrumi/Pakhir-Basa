@@ -263,24 +263,19 @@ describe("shared mess expenses", () => {
     expect(Object.values(shares).reduce((sum, value) => sum + value, 0)).toBeCloseTo(100, 2);
   });
 
-  it("credits the payer and charges each person their share", () => {
-    const ledger = calculateLedger({ members: people, expenses: [coil] });
-    expect(ledger.rumi.paidForMess).toBe(100);
-    expect(ledger.rumi.balance).toBeCloseTo(66.67, 2);
-    expect(ledger.sami.balance).toBeCloseTo(-33.33, 2);
-    expect(ledger.nabil.balance).toBeCloseTo(-33.34, 2);
+  it("never changes meal balances, however it was paid", () => {
+    for (const payerId of ["rumi", "mess_cash", "expense_fund"]) {
+      const ledger = calculateLedger({ members: people, expenses: [{ ...coil, payerId }] });
+      expect(ledger.rumi.balance).toBe(0);
+      expect(ledger.sami.balance).toBe(0);
+    }
   });
 
-  it("paid from mess cash charges people but credits no one", () => {
-    const ledger = calculateLedger({ members: people, expenses: [{ ...coil, payerId: "mess_cash" }] });
-    expect(ledger.rumi.paidForMess).toBe(0);
-    expect(ledger.rumi.balance).toBeCloseTo(-33.33, 2);
-  });
-
-  it("counts in fixed-rate months but merchant payments do not", () => {
+  it("is left out of the meal ledger in both kinds of month", () => {
     const merchant = { status: "approved", category: "meal", amount: 500, payerId: "mess_cash", participants: [] };
-    expect(expensesForLedger([coil, merchant], false)).toEqual([coil]);
-    expect(expensesForLedger([coil, merchant], true)).toEqual([coil, merchant]);
+    const utility = { status: "approved", category: "utility", amount: 300, payerId: "mess_cash", participants: ["rumi"] };
+    expect(expensesForLedger([coil, merchant], false)).toEqual([]);
+    expect(expensesForLedger([coil, merchant, utility], true)).toEqual([merchant, utility]);
   });
 
   it("does not change the meal rate", () => {
@@ -327,14 +322,13 @@ describe("expense fund from basa vara", () => {
     expect(expenseFundBalance(expenses)).toBe(1300);
   });
 
-  it("does not charge anyone for fund money, but still splits pocket-paid costs", () => {
+  it("never touches meal balances", () => {
     for (const calculated of [false, true]) {
       const ledger = calculateLedger({ members, expenses: expensesForLedger(expenses, calculated), settings: { mealRateMode: calculated ? "calculated" : "static" } });
-      expect(ledger.rumi.balance).toBe(50);
-      expect(ledger.sami.balance).toBe(-50);
+      expect(ledger.rumi.balance).toBe(0);
+      expect(ledger.sami.balance).toBe(0);
     }
-    const direct = calculateLedger({ members, expenses });
-    expect(direct.sami.balance).toBe(-50);
+    expect(calculateLedger({ members, expenses }).sami.balance).toBe(0);
   });
 });
 
@@ -356,5 +350,26 @@ describe("expense summary per person", () => {
     expect(nets.sami.net).toBe(50);
     expect(nets.tamim.net).toBe(-150);
     expect(nets.nabil.net).toBe(-150);
+  });
+});
+
+import { buildCycleSnapshot } from "./calculations";
+
+describe("month report leaves other expenses and the fund out", () => {
+  it("keeps merchant payments only", () => {
+    const ids = ["rumi", "sami"];
+    const snapshot = buildCycleSnapshot({
+      members: ids.map((id) => ({ id, name: id })),
+      expenses: [
+        { id: "f", category: "fund", amount: 1500, status: "approved" },
+        { id: "a", category: "shared", amount: 200, payerId: "expense_fund", participants: ids, status: "approved" },
+        { id: "b", category: "shared", amount: 100, payerId: "rumi", participants: ids, status: "approved" },
+        { id: "m", category: "meal", amount: 4000, payerId: "mess_cash", participants: [], status: "approved" },
+      ],
+    });
+    expect(snapshot.expenses.map((item) => item.id)).toEqual(["m"]);
+    expect(snapshot.totals.expenses).toBe(4000);
+    expect(snapshot.totals.expenseFund).toBeUndefined();
+    expect(snapshot.ledger.sami.balance).toBe(0);
   });
 });
