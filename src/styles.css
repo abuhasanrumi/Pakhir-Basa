@@ -8610,65 +8610,103 @@ button.pending-banner > div {
   color: var(--text-main);
 }
 
-/* Expenses: pay people back from the fund */
-.repay-panel {
-  border-color: var(--success-border);
-  gap: 4px;
-  padding: 16px;
+/* Expenses: settle a person, and the repay history */
+.settle-person {
+  flex-wrap: wrap;
 }
 
-.repay-panel__head h3 {
+.settle-person__button {
   align-items: center;
-  color: #065f46;
-  display: flex;
-  font-size: 1rem;
-  gap: 8px;
-  margin: 0;
+  display: inline-flex;
+  font-size: 0.82rem;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  white-space: nowrap;
 }
 
-.repay-panel__head p {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  margin: 4px 0 6px;
+/* Phone list: the button gets its own full-width line under the person */
+.balance-list .settle-person__button {
+  flex: 1 0 100%;
+  justify-content: center;
+  margin-top: -2px;
 }
 
-.repay-row {
-  align-items: center;
+.settle-person__button.is-short {
+  border-color: var(--warning-border);
+  color: #92400e;
+}
+
+.repay-history {
   border-top: 1px solid var(--panel-border);
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
+  flex-direction: column;
+  padding-top: 14px;
+}
+
+.repay-history h3 {
+  align-items: center;
+  display: flex;
+  font-size: 0.95rem;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+
+.repay-history__row {
+  align-items: center;
+  border-bottom: 1px solid var(--panel-border);
+  display: flex;
+  gap: 10px;
   padding: 10px 0;
 }
 
-.repay-row__text {
+.repay-history__row:last-child {
+  border-bottom: 0;
+}
+
+.repay-history__icon {
+  align-items: center;
+  background: var(--accent-glow);
+  border-radius: 10px;
+  color: #92400e;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+}
+
+.repay-history__icon.is-repay {
+  background: var(--success-bg);
+  color: #047857;
+}
+
+.repay-history__text {
   display: flex;
-  flex: 1 1 160px;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
 }
 
-.repay-row__text strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repay-row__text small {
+.repay-history__text small {
   color: var(--text-muted);
   font-size: 0.8rem;
 }
 
-.repay-row__button {
-  min-height: 36px;
+.repay-history__undo {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 0.82rem;
+  gap: 4px;
+  min-height: 34px;
   padding: 0 12px;
 }
 
-.repay-panel__warn {
-  color: #b45309;
-  font-size: 0.82rem;
-  font-weight: 600;
-  margin: 4px 0 0;
+.repay-history__empty {
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  margin: 6px 0 0;
 }
 
 /* Expense fund history */

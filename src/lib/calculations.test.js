@@ -340,13 +340,13 @@ describe("expense summary per person", () => {
 
   it("a pocket-paid cost isn't split: only the payer is owed, until the fund repays", () => {
     const nets = sharedCostNets([{ ...base, id: "a", amount: 50, payerId: "rumi" }], ids);
-    expect(nets.rumi).toEqual({ paid: 50, fromFund: 0, share: 0, net: 50 });
+    expect(nets.rumi).toEqual({ paid: 50, fromFund: 0, waiting: 50, share: 0, net: 50 });
     expect(nets.sami.net).toBe(0);
   });
 
   it("repaid from the fund settles the payer", () => {
     const nets = sharedCostNets([{ ...base, id: "a", amount: 50, payerId: "expense_fund", repaidTo: "rumi" }], ids);
-    expect(nets.rumi).toEqual({ paid: 50, fromFund: 50, share: 0, net: 0 });
+    expect(nets.rumi).toEqual({ paid: 50, fromFund: 50, waiting: 0, share: 0, net: 0 });
   });
 
   it("split between everyone only when chosen", () => {

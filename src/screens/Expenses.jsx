@@ -25,6 +25,8 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
   const [sheet, setSheet] = useState(null); // { mode: "add" | "view" | "edit", kind, item }
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [showFundHistory, setShowFundHistory] = useState(false);
+  const [settleTarget, setSettleTarget] = useState(null); // { personId, mode: "repay" | "split" }
+  const [isSettling, setIsSettling] = useState(false);
   const [query, setQuery] = useState("");
   const nameOf = (id) => (id === "mess_cash" ? "Mess cash" : id === EXPENSE_FUND ? "Expense fund" : activeMembers.find((person) => person.id === id)?.name || "Former member");
   const headCount = activeMembers.length;
@@ -51,7 +53,7 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
   const nets = useMemo(() => sharedCostNets(expenses, memberKey ? memberKey.split(",") : []), [expenses, memberKey]);
   // Only people something happened to: a cost you paid shows just you until it's repaid or split.
   const summaryRows = activeMembers
-    .map((person) => ({ id: person.id, name: person.name, ...(nets[person.id] || { paid: 0, fromFund: 0, share: 0, net: 0 }) }))
+    .map((person) => ({ id: person.id, name: person.name, ...(nets[person.id] || { paid: 0, fromFund: 0, waiting: 0, share: 0, net: 0 }) }))
     .filter((row) => row.paid || row.share);
   const myNet = nets[member.id]?.net || 0;
 
@@ -110,6 +112,45 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
     setMessage("Repayment undone.");
     setSheet(null);
   }
+
+  // Settle everything one person is still waiting for, in one go: repay from the fund, or split
+  // between everyone when the fund can't cover it.
+  const waitingFor = (personId) => repayable.filter((item) => item.payerId === personId);
+
+  async function settlePerson({ personId, mode }) {
+    const list = waitingFor(personId);
+    if (!list.length || isSettling) return;
+    const total = taka(list.reduce((sum, item) => sum + Number(item.amount || 0), 0));
+    const titles = list.map((item) => item.title || "expense").join(", ");
+    setIsSettling(true);
+    try {
+      await Promise.all(
+        list.map((item) =>
+          mode === "repay"
+            ? updateRecord("expenses", item.id, { payerId: EXPENSE_FUND, repaidTo: personId, repaidOn: today() })
+            : updateRecord("expenses", item.id, { splitShared: true, splitOn: today() }),
+        ),
+      );
+      trackEvent(mode === "repay" ? "expense_repaid_from_fund" : "expense_split_between_everyone", { amount: total, count: list.length });
+      logActivity({
+        cycleId: currentCycle.id,
+        kind: "money",
+        member,
+        messId: currentCycle.messId,
+        summary: mode === "repay" ? `Repaid ${nameOf(personId)} ${formatTk(total)} from the expense fund for ${titles}` : `Split ${nameOf(personId)}’s ${formatTk(total)} (${titles}) between everyone (fund was short)`,
+      });
+      setMessage(mode === "repay" ? `${nameOf(personId)} got ${formatTk(total)} back from the expense fund.` : `${nameOf(personId)}’s ${formatTk(total)} is split between everyone.`);
+      setSettleTarget(null);
+    } finally {
+      setIsSettling(false);
+    }
+  }
+
+  // Every repay and split, newest first, so a mistake can be found and undone.
+  const settleHistory = approved
+    .filter((item) => item.repaidTo || isSplitShared(item))
+    .map((item) => ({ item, on: item.repaidTo ? item.repaidOn || item.date : item.splitOn || item.date }))
+    .sort((left, right) => String(right.on).localeCompare(String(left.on)) || createdSeconds(right.item) - createdSeconds(left.item));
 
   async function approve(item) {
     await updateRecord("expenses", item.id, { status: "approved" });
@@ -224,111 +265,159 @@ export function Expenses({ activeMembers, currentCycle, expenses, fundBalance = 
         </section>
       ) : null}
 
-      {isAdmin && repayable.length ? (
-        <section className="panel repay-panel">
-          <div className="repay-panel__head">
-            <h3>
-              <PiggyBank size={18} /> Pay back from fund
-            </h3>
-            <p>
-              Paid from someone’s pocket. Repay them from the expense fund ({formatTk(fundBalance)} left). If the fund doesn’t have enough, split it between everyone instead.
-            </p>
-          </div>
-          {repayable.map((item) => {
-            const fundCanPay = fundBalance >= Number(item.amount || 0);
-            return (
-              <div className="repay-row" key={item.id}>
-                <span className="repay-row__text">
-                  <strong>{item.title || "Expense"}</strong>
-                  <small>
-                    {nameOf(item.payerId)} paid · {formatDisplayDate(item.date)}
-                    {fundCanPay ? "" : " · fund is short"}
-                  </small>
-                </span>
-                <b>{formatTk(item.amount)}</b>
-                {fundCanPay ? (
-                  <button className="secondary repay-row__button" type="button" onClick={() => repayFromFund(item)}>
-                    Repay {nameOf(item.payerId)}
-                  </button>
-                ) : (
-                  <button className="secondary repay-row__button" type="button" onClick={() => splitBetweenEveryone(item)}>
-                    <Split size={15} /> Split between everyone
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </section>
-      ) : null}
-
       <section className="panel member-summary">
         <div className="section-heading member-summary__heading">
           <div>
             <span className="eyebrow">Who’s owed</span>
             <h2>Expense summary</h2>
-            <p>What each person paid from their pocket, what the fund gave back, any split share, and what’s left.</p>
+            <p>Costs people paid from their pocket wait for the expense fund to repay them. Only if the fund is short are they split between everyone.</p>
           </div>
           <div className="summary-note">
             <span>{formatTk(waitingTotal)} to repay</span>
+            <span>{formatTk(fundBalance)} in fund</span>
           </div>
         </div>
 
         {summaryRows.length ? (
           <>
-        <ul className="balance-list" aria-label="Expense balance for each person">
-          {summaryRows.map((row) => (
-            <li className="balance-row" key={row.id}>
-              <span className="balance-row__avatar" aria-hidden="true">{row.name?.[0]?.toUpperCase() || "?"}</span>
-              <div className="balance-row__who">
-                <strong>{row.name}</strong>
-                <span>
-                  paid {formatTk(row.paid)}
-                  {row.fromFund ? ` · from fund ${formatTk(row.fromFund)}` : ""}
-                  {row.share ? ` · share ${formatTk(row.share)}` : ""}
-                </span>
-              </div>
-              <div className={row.net >= 0 ? "balance-row__amount is-credit" : "balance-row__amount is-due"}>
-                <strong>{formatTk(Math.abs(row.net))}</strong>
-                <span>{row.net > 0 ? "gets back" : row.net < 0 ? "to pay" : "settled"}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-
-        <div className="table-wrap">
-          <table className="summary-table">
-            <thead>
-              <tr>
-                <th>Member</th>
-                <th>Paid</th>
-                <th>From fund</th>
-                <th>Split share</th>
-                <th>Balance</th>
-              </tr>
-            </thead>
-            <tbody>
+            <ul className="balance-list" aria-label="Expense balance for each person">
               {summaryRows.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <div className="member-cell">
-                      <strong>{row.name}</strong>
-                      <span>{row.net > 0 ? "Gets back" : row.net < 0 ? "Needs to pay" : "Settled"}</span>
-                    </div>
-                  </td>
-                  <td>{formatTk(row.paid)}</td>
-                  <td>{formatTk(row.fromFund)}</td>
-                  <td>{formatTk(row.share)}</td>
-                  <td className={row.net >= 0 ? "positive" : "negative"}>{formatTk(row.net)}</td>
-                </tr>
+                <li className="balance-row settle-person" key={row.id}>
+                  <span className="balance-row__avatar" aria-hidden="true">{row.name?.[0]?.toUpperCase() || "?"}</span>
+                  <div className="balance-row__who">
+                    <strong>{row.name}</strong>
+                    <span>
+                      paid {formatTk(row.paid)}
+                      {row.fromFund ? ` · repaid ${formatTk(row.fromFund)}` : ""}
+                      {row.share ? ` · share ${formatTk(row.share)}` : ""}
+                    </span>
+                  </div>
+                  <div className={row.net > 0 ? "balance-row__amount is-credit" : row.net < 0 ? "balance-row__amount is-due" : "balance-row__amount"}>
+                    <strong>{formatTk(Math.abs(row.net))}</strong>
+                    <span>{row.net > 0 ? "gets back" : row.net < 0 ? "to pay" : "settled"}</span>
+                  </div>
+                  {isAdmin && row.waiting > 0 ? <SettleButton fundBalance={fundBalance} row={row} onPick={setSettleTarget} /> : null}
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </ul>
+
+            <div className="table-wrap">
+              <table className="summary-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Paid</th>
+                    <th>Repaid</th>
+                    <th>Waiting</th>
+                    <th>Split share</th>
+                    <th>Balance</th>
+                    {isAdmin ? <th aria-label="Action" /> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {summaryRows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <div className="member-cell">
+                          <strong>{row.name}</strong>
+                          <span>{row.waiting > 0 ? "Waiting for fund" : row.net > 0 ? "Gets back" : row.net < 0 ? "Needs to pay" : "Settled"}</span>
+                        </div>
+                      </td>
+                      <td>{formatTk(row.paid)}</td>
+                      <td>{formatTk(row.fromFund)}</td>
+                      <td>{formatTk(row.waiting)}</td>
+                      <td>{formatTk(row.share)}</td>
+                      <td className={row.net >= 0 ? "positive" : "negative"}>{formatTk(row.net)}</td>
+                      {isAdmin ? <td>{row.waiting > 0 ? <SettleButton fundBalance={fundBalance} row={row} onPick={setSettleTarget} /> : null}</td> : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         ) : (
           <p className="settle-up__done">Nobody is owed anything for other expenses.</p>
         )}
+
+        <div className="repay-history">
+          <h3>
+            <History size={16} /> Repay history
+          </h3>
+          {settleHistory.length ? (
+            settleHistory.map(({ item, on }) => (
+              <div className="repay-history__row" key={item.id}>
+                <span className={item.repaidTo ? "repay-history__icon is-repay" : "repay-history__icon"}>{item.repaidTo ? <PiggyBank size={16} /> : <Split size={16} />}</span>
+                <span className="repay-history__text">
+                  <strong>
+                    {item.repaidTo
+                      ? `${nameOf(item.repaidTo)} got ${formatTk(item.amount)} back from the fund`
+                      : `${nameOf(item.payerId)}’s ${formatTk(item.amount)} split between everyone`}
+                  </strong>
+                  <small>
+                    {formatDisplayDate(on)} · for {item.title || "an expense"}
+                    {item.repaidTo ? "" : ` · ${formatTk(shareOf(item))} each`}
+                  </small>
+                </span>
+                {isAdmin ? (
+                  <button className="secondary repay-history__undo" type="button" onClick={() => (item.repaidTo ? undoRepay(item) : undoSplit(item))}>
+                    <Undo2 size={15} /> Undo
+                  </button>
+                ) : null}
+              </div>
+            ))
+          ) : (
+            <p className="repay-history__empty">No repayments yet.</p>
+          )}
+        </div>
       </section>
+
+      {settleTarget ? (
+        <Sheet title={settleTarget.mode === "repay" ? `Repay ${nameOf(settleTarget.personId)}` : `Split ${nameOf(settleTarget.personId)}’s costs`} onClose={() => setSettleTarget(null)}>
+          {(() => {
+            const list = waitingFor(settleTarget.personId);
+            const total = taka(list.reduce((sum, item) => sum + Number(item.amount || 0), 0));
+            return (
+              <div className="entry-detail">
+                <div className="entry-detail__amount">{formatTk(total)}</div>
+                <dl>
+                  {list.map((item) => (
+                    <div key={item.id}>
+                      <dt>
+                        {item.title || "Expense"} · {formatDisplayDate(item.date)}
+                      </dt>
+                      <dd>{formatTk(item.amount)}</dd>
+                    </div>
+                  ))}
+                  <div>
+                    <dt>Expense fund</dt>
+                    <dd>
+                      {settleTarget.mode === "repay" ? `${formatTk(fundBalance)} → ${formatTk(taka(fundBalance - total))}` : `${formatTk(fundBalance)} (not enough)`}
+                    </dd>
+                  </div>
+                  {settleTarget.mode === "split" ? (
+                    <div>
+                      <dt>Each person pays</dt>
+                      <dd>
+                        {formatTk(headCount ? total / headCount : 0)} × {headCount}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+                <div className="entry-detail__actions">
+                  <button className="primary" disabled={isSettling} type="button" onClick={() => settlePerson(settleTarget)}>
+                    {settleTarget.mode === "repay" ? <PiggyBank size={18} /> : <Split size={18} />}
+                    {isSettling ? " Saving…" : settleTarget.mode === "repay" ? ` Give ${nameOf(settleTarget.personId)} ${formatTk(total)} from the fund` : " Split between everyone"}
+                  </button>
+                  <button className="secondary" type="button" onClick={() => setSettleTarget(null)}>
+                    Cancel
+                  </button>
+                </div>
+                <p className="money-form__hint">It shows in Repay history, where you can undo it.</p>
+              </div>
+            );
+          })()}
+        </Sheet>
+      ) : null}
 
       <section className="panel expenses-list">
         {items.length > 5 ? (
@@ -573,5 +662,20 @@ function FundHistory({ entries, nameOf, onClose }) {
         )}
       </div>
     </Sheet>
+  );
+}
+
+// Repay from the fund when it has enough, otherwise offer to split between everyone.
+function SettleButton({ fundBalance, onPick, row }) {
+  const canRepay = fundBalance >= row.waiting;
+  return (
+    <button
+      className={canRepay ? "secondary settle-person__button" : "secondary settle-person__button is-short"}
+      title={canRepay ? "" : "The expense fund doesn’t have enough"}
+      type="button"
+      onClick={() => onPick({ personId: row.id, mode: canRepay ? "repay" : "split" })}
+    >
+      {canRepay ? <PiggyBank size={15} /> : <Split size={15} />} {canRepay ? `Repay ${formatTk(row.waiting)}` : `Split ${formatTk(row.waiting)}`}
+    </button>
   );
 }

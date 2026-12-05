@@ -127,7 +127,7 @@ export function isWaitingForFund(expense) {
 // Per person for other expenses: what they paid from their pocket, what the fund gave back,
 // their share of any split costs, and what's left. Positive = still owed to them.
 export function sharedCostNets(expenses = [], memberIds = []) {
-  const blank = () => ({ paid: 0, fromFund: 0, share: 0 });
+  const blank = () => ({ paid: 0, fromFund: 0, waiting: 0, share: 0 });
   const nets = Object.fromEntries(memberIds.map((id) => [id, blank()]));
   const row = (id) => {
     if (!nets[id]) nets[id] = blank();
@@ -151,6 +151,8 @@ export function sharedCostNets(expenses = [], memberIds = []) {
         Object.entries(splitExpense(expense)).forEach(([id, share]) => {
           row(id).share = taka(row(id).share + share);
         });
+      } else {
+        row(expense.payerId).waiting = taka(row(expense.payerId).waiting + amount);
       }
     });
   return Object.fromEntries(
