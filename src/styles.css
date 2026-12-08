@@ -59,7 +59,7 @@ body {
   color: var(--text-main);
   font-family: var(--font-sans);
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
@@ -585,7 +585,7 @@ p {
   max-width: 1400px;
   margin: 0 auto;
   min-width: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
 }
 
@@ -3568,6 +3568,7 @@ td strong {
 
 .meal-form-error {
   color: red;
+  flex-basis: 100%;
   text-align: center;
 }
 /* ==========================================================================
@@ -3588,7 +3589,7 @@ td strong {
 @media (max-width: 1024px) {
   .app {
     grid-template-columns: 1fr;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   .sidebar {
@@ -4794,7 +4795,7 @@ td strong {
     backdrop-filter: blur(12px);
     background: rgba(251, 251, 250, 0.92);
     border-top: 1px solid var(--panel-border);
-    bottom: calc(68px + env(safe-area-inset-bottom));
+    bottom: calc(80px + env(safe-area-inset-bottom));
     margin: 0 -16px;
     padding: 10px 16px;
     position: sticky;

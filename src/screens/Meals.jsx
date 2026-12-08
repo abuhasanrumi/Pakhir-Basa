@@ -568,11 +568,10 @@ function SessionForm({ activeMembers, calculatedRate, currentCycle, date, draft 
           updatePortion={updatePortion}
         />
 
-        {formError ? <div className="meal-form-error">{formError}</div> : null}
-
         <div className="form-actions">
           {formOpen ? (
             <>
+              {formError ? <div className="meal-form-error" role="alert">{formError}</div> : null}
               {/* Keys matter: without them React reuses the "Edit" button node as "Save", and the
                   click that opened the form finishes as a submit (it saved straight away). */}
               <button className="secondary" key="cancel" type="button" onClick={cancelEditing}>Cancel</button>
